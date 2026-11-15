@@ -1,0 +1,12 @@
+customtkinter>=5.2.2
+Pillow>=10.0
+yt-dlp[default]>=2026.10.26  # includes YouTube EJS challenge solver scripts
+google-api-python-client>=2.0
+google-auth-oauthlib>=1.2
+opencv-python>=4.10  # Smart Detection visual context
+faster-whisper>=1.1  # Smart Detection offline timestamped speech
+numpy>=1.26
+# Full Top 5 renderer (OCR and emoji overlays)
+easyocr>=1.7.2
+pilmoji>=2.0
+# FFmpeg/FFprobe/FFplay are external executables; install separately.

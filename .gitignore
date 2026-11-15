@@ -1,0 +1,94 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+*.egg
+
+# Retired implementations and user data retained locally; never publish
+.local_archive/
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+*credentials*.json
+*token*.json
+cookies.txt
+*.sqlite
+*.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.sublime-project
+*.sublime-workspace
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Project specific - Video files
+*.mp4
+*.mp3
+*.avi
+*.mov
+*.mkv
+*.flv
+*.webm
+
+# Project specific - Directories with outputs
+downloads/
+clips/
+top5/
+temp/
+tmp/
+temp_*/
+*.csv
+
+
+# Shorts Studio downloads, renders, previews and local user data
+source_videos/
+studio_output/
+.previews/
+# Local Smart Detection transcripts and corrections
+.analysis_cache/
+.private/
+oauth_client*.json
+client_secrets*.json
+client_secret*.json
+youtube_client*.json
+
+# FFmpeg logs
+ffmpeg-*.log
+*.log
+
+# Models and caches
+.cache/
+models/
+*.pth
+*.pt
+*.onnx
+.easyocr/
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+
+# Output videos (uncomment if you want to exclude all outputs)
+# Keep example outputs commented out above, or remove this section entirely

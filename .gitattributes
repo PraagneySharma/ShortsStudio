@@ -1,0 +1,9 @@
+# Keep source diffs consistent across Windows and Linux
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.ico binary
+*.ttf binary
