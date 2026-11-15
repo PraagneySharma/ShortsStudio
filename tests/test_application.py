@@ -166,6 +166,22 @@ class ClipCommandTests(unittest.TestCase):
             self.assertFalse(list(Path(tmp).iterdir()))
 
 
+class LocalImportPickerTests(unittest.TestCase):
+    def test_import_defaults_to_download_folder(self):
+        from shorts_builder.ui.pages.discover import DiscoverPage
+
+        with tempfile.TemporaryDirectory() as temporary:
+            downloads = Path(temporary) / "source_videos"
+            with patch("shorts_builder.ui.pages.discover.SOURCE_DIRECTORY", downloads):
+                with patch("shorts_builder.ui.pages.discover.filedialog.askopenfilename",
+                           return_value="") as picker:
+                    DiscoverPage.open_local_video(object())
+
+            self.assertTrue(downloads.is_dir())
+            self.assertEqual(picker.call_args.kwargs["initialdir"], str(downloads))
+            self.assertEqual(picker.call_args.kwargs["title"], "Choose video")
+
+
 class GuiSmokeTests(unittest.TestCase):
     def test_navigation_and_publish_draft(self):
         try:

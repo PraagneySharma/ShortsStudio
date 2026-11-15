@@ -103,8 +103,14 @@ class DiscoverPage:
         self.show_page("Review")
 
     def open_local_video(self):
-        path = filedialog.askopenfilename(title="Choose video", filetypes=[
-            ("Videos", "*.mp4 *.mkv *.mov *.webm"), ("All files", "*.*")])
+        # Default to the same folder used by YouTube downloads, whether the
+        # picker is opened from Discover or Review. Users can browse elsewhere.
+        SOURCE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+        path = filedialog.askopenfilename(
+            title="Choose video",
+            initialdir=str(SOURCE_DIRECTORY),
+            filetypes=[
+                ("Videos", "*.mp4 *.mkv *.mov *.webm"), ("All files", "*.*")])
         if path:
             self.source_file = Path(path)
             self.duration = 0
