@@ -1,77 +1,88 @@
 # Shorts Studio
 
-Windows-first desktop application for building short-form video compilations.
+Desktop app for finding video moments, reviewing the cuts, creating vertical Top 5 compilations, and uploading them to YouTube.
 
-**Features:** find videos, download approved sources, identify candidate moments, review cuts, export clips, create Top 5 compilations, and upload to YouTube using your own OAuth credentials. Downloading, exporting and publishing require explicit user actions.
+**Platform:** Windows · **Language:** Python 3.13 · **Interface:** Desktop (no web server required)
 
-## Launch
+## Quick start (Windows)
 
-Run `run_unified_gui.bat` to start the packaged desktop app if present, or the Python development version if not.
+### 1. Install the prerequisites
 
-Alternatively:
+- [Python 3.13](https://www.python.org/downloads/) (include the Windows Python launcher)
+- [FFmpeg](https://ffmpeg.org/download.html), with `ffmpeg`, `ffprobe` and `ffplay` on your PATH
+- [Node.js](https://nodejs.org/) or [Deno](https://deno.com/) for YouTube's current player checks
+
+### 2. Download the source and install dependencies
+
+Open **PowerShell** and run:
 
 ```powershell
+git clone https://github.com/PraagneySharma/ShortsStudio.git
+cd ShortsStudio
 py -3.13 -m pip install -r requirements.txt
+```
+
+### 3. Start Shorts Studio
+
+Double-click **`run_unified_gui.bat`**, or run:
+
+```powershell
 py -3.13 -m shorts_builder
 ```
 
-The computer also needs `ffmpeg`, `ffprobe` and `ffplay` installed on PATH. For YouTube extraction, install Node.js or Deno as required by your `yt-dlp` version.
+This opens the desktop window. You do **not** need an API key to use local clip detection, editing, or rendering. The first Smart Detection run may download a speech-recognition model.
 
-To create **Shorts Studio.exe** (with the original supplied Shorts-style icon), run `build_windows_app.bat`. Keep the entire `dist/Shorts Studio/` folder together; the compiled Python app is not a native-code rewrite. The executable is not code-signed.
+**Prefer a Windows `.exe`?** Double-click `build_windows_app.bat` to build one locally, then run `dist\Shorts Studio\Shorts Studio.exe`. The repository contains source code, not a prebuilt installer. Keep the `_internal` folder next to the executable. The exe is not code-signed.
 
-## Workflow
+## Make your first Short
 
-1. **Discover:** Search YouTube or import your own video. Confirm you have permission to download and reuse a source.
-2. **Review:** Choose **Fast** for visual/audio heuristic boundaries, or **Smart** for offline speech transcription and multi-frame context. Inspect cuts, remove incorrect suggestions and add missing ones.
-3. **Create:** Render a Top 5 vertical compilation using the existing caption/OCR effects. At least five exported clips are required.
-4. **Publish:** Review upload metadata and explicitly upload with Google OAuth. Uploading is never automatic.
+1. **Discover:** Search for a video, click **Select**, confirm you have permission to reuse the footage, and choose **Download selected**. Or click **Use local video**.
+2. **Review:** Choose **Smart** (recommended) or **Fast**, then **Analyze moments**. Preview the suggested boundaries, remove incorrect cuts, add missing ones, and click **Export clips**.
+3. **Create:** Choose your exported clip folder and click **Generate Top 5**. At least five clips are required.
+4. **Publish (optional):** Select the finished MP4, enter the title and description, select your local Google OAuth client JSON, and explicitly click **Upload to YouTube**.
 
-Smart Detection is intentionally conservative and does not force cuts solely to satisfy a target duration. It can still miss boundaries, particularly in compilations with similar scenes, rapid edits or music-only footage. Always review before publishing.
+Smart Detection combines visual changes and speech continuity; it **does not always know where a complete moment ends**. Check the cuts before exporting. Uploading is never automatic.
 
-**AI privacy:** Smart Detection runs locally by default. Optional OpenRouter vision review sends a few small frames and short transcript excerpts only after you opt in and confirm. Set `OPENROUTER_API_KEY` in your local environment if you want to enable it; do **not** put credentials in this repository.
+For feature details and troubleshooting, see the [User Guide](docs/USER_GUIDE.md).
 
-## Active code layout
+## Where your files go
+
+| Folder | Contents |
+|---|---|
+| `source_videos/` | Downloaded video files |
+| `studio_output/` | Exported clips and compilations |
+| `.previews/` | Temporary preview images |
+| `.analysis_cache/` | Local transcripts and reviewed boundary corrections |
+| `dist/` and `build/` | Locally compiled Windows application |
+| `.local_archive/` | Retired tools kept locally when upgrading an older workspace |
+
+These folders are ignored by Git and are **not** uploaded to GitHub. A local import or folder selection may save files elsewhere.
+
+## Project structure
 
 ```text
 shorts_builder/
-  __main__.py               Application entry point
-  config.py                  Resource paths and validated settings
-  models.py                  Shared data objects
-  ui/app.py                  Desktop shell and background jobs
-  ui/pages/                  Discover, Review, Create, Publish
-  workflows/pipeline.py      User-facing operations
-  services/                  YouTube search/download and upload
-  processing/                Video analysis, transcription, splitting and previews
-  rendering/                 Top 5 compiler and font handling
-assets/                      App icon, version info, OFL-licensed fonts
-docs/                        User guide, architecture, security
-scripts/                     Icon validation, release audit, Windows smoke test
-tests/                       Automated unit and media smoke tests
+  ui/            Desktop interface and four workflow pages
+  workflows/     Orchestrates search, analysis, rendering and upload
+  services/      YouTube downloading and publishing
+  processing/    Fast/Smart detection, transcripts and clip exports
+  rendering/     Top 5 video renderer, captions and fonts
+assets/          App icon, version information, licensed fonts
+docs/            User guide, architecture and security notes
+scripts/         Release safety audit and Windows smoke test
+tests/           Automated tests
 ```
 
-One primary Python entry point (`py -3.13 -m shorts_builder`) replaces the old root-level launchers. The original Top 5 rendering behavior is retained in `shorts_builder/rendering/compiler.py`, with its unused standalone GUI removed.
+**Single Python entry point:** `py -3.13 -m shorts_builder`. Earlier GUIs, duplicate downloaders, and prototypes are not part of the active application.
 
-## Local data (never publish)
-
-- `source_videos/` — downloaded or imported videos
-- `studio_output/` — exported clips and compilations
-- `.analysis_cache/` — local speech transcripts and manual cut feedback
-- `.previews/` — temporary preview frames
-- `dist/`, `build/` — compiled application artifacts
-- `.local_archive/` — retired tools, earlier GUIs, their files and generated media; preserved locally during cleanup
-
-These are ignored by Git. Do not force-add them. Existing files and video outputs were not deleted as part of the reorganization.
-
-## Validation
+## For developers
 
 ```powershell
 py -3.13 -m unittest discover -q
-py -3.13 -m ruff check shorts_builder tests --select F,E4,E7,E9
+py -3.13 -m ruff check shorts_builder tests scripts --select F,E4,E7,E9
 py -3.13 scripts/audit_public.py
 ```
 
-See [User Guide](docs/USER_GUIDE.md), [Architecture](docs/ARCHITECTURE.md), and [Security](docs/SECURITY.md).
+Smart Detection runs locally by default. The **optional** OpenRouter review requires an `OPENROUTER_API_KEY` in your local environment and your explicit consent before sending selected small frames and transcript excerpts. Never commit credentials, OAuth tokens, personal videos, or downloaded content.
 
-## Licensing
-
-Main application: see [LICENSE](LICENSE). Bundled Montserrat font files retain their own Open Font License in `assets/fonts/OFL.txt`.
+Read [Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md) for more details. Source license: [LICENSE](LICENSE). The two bundled Montserrat fonts retain their [Open Font License](assets/fonts/OFL.txt).
