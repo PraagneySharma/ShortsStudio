@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
-if exist "%~dp0dist\Shorts Studio\Shorts Studio.exe" (
-    start "" "%~dp0dist\Shorts Studio\Shorts Studio.exe"
+if exist "%~dp0dist\ShortsStudio\Shorts Studio.exe" (
+    start "" "%~dp0dist\ShortsStudio\Shorts Studio.exe"
     exit /b 0
 )
 echo Shorts Studio.exe is not built. Starting the Python development version.

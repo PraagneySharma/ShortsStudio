@@ -1,7 +1,7 @@
 # Windows integration smoke test for the compiled Shorts Studio application.
 $ErrorActionPreference = "Stop"
 $project = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $project "dist\Shorts Studio\Shorts Studio.exe"
+$exe = Join-Path $project "dist\ShortsStudio\Shorts Studio.exe"
 if (-not (Test-Path -LiteralPath $exe)) {
     throw "Shorts Studio.exe has not been built: $exe"
 }

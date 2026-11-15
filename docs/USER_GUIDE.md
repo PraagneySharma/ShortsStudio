@@ -39,7 +39,7 @@ Choose a finished video, enter a title and description, and select the YouTube u
 - `studio_output/` — exported clips, compilations
 - `.previews/` — temporary preview frames
 - `.analysis_cache/` — speech transcript cache and boundary review feedback
-- `dist/Shorts Studio/` — locally built Windows executable and dependencies
+- `dist/ShortsStudio/` — locally built Windows executable and dependencies
 - `.local_archive/` — prior versions and retired standalone tools, retained on the development computer
 
 All these folders are excluded from Git. The project source directory is not a video backup service.

@@ -65,7 +65,7 @@ class PackagedPathsTests(unittest.TestCase):
             project = Path(tmp)
             (project / "docs").mkdir()
             (project / "docs" / "USER_GUIDE.md").write_text("project", encoding="utf-8")
-            executable = project / "dist" / "Shorts Studio" / "Shorts Studio.exe"
+            executable = project / "dist" / "ShortsStudio" / "Shorts Studio.exe"
             with patch.object(config.sys, "frozen", True, create=True):
                 with patch.object(config.sys, "executable", str(executable)):
                     self.assertEqual(config._data_root(), project.resolve())

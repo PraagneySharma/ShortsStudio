@@ -32,7 +32,7 @@ py -3.13 -m shorts_builder
 
 This opens the desktop window. You do **not** need an API key to use local clip detection, editing, or rendering. The first Smart Detection run may download a speech-recognition model.
 
-**Prefer a Windows `.exe`?** Double-click `build_windows_app.bat` to build one locally, then run `dist\Shorts Studio\Shorts Studio.exe`. The repository contains source code, not a prebuilt installer. Keep the `_internal` folder next to the executable. The exe is not code-signed.
+**Prefer a Windows `.exe`?** Double-click `build_windows_app.bat` to build one locally, then run `dist\ShortsStudio\Shorts Studio.exe`. The repository contains source code, not a prebuilt installer. Keep the `_internal` folder next to the executable. The exe is not code-signed.
 
 ## Make your first Short
 

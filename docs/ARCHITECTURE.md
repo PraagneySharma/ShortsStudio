@@ -53,7 +53,7 @@ shorts_builder
 
 ## Output paths
 
-When run from source, user media stays at the project root. The executable in `dist/Shorts Studio/` also uses the existing project data folders; a portable executable moved elsewhere uses a folder in the user's Videos directory. Output and feedback files are excluded from source control.
+When run from source, user media stays at the project root. The executable in `dist/ShortsStudio/` also uses the existing project data folders; a portable executable moved elsewhere uses a folder in the user's Videos directory. Output and feedback files are excluded from source control.
 
 ## Known limitations
 
