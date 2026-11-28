@@ -160,6 +160,10 @@ def discover(config, history, lister=None, log=print):
         try:
             target, limit = _source_target(source)
             entries = lister(target, limit)
+            if not entries and source.get("channel") and target.endswith("/videos"):
+                # Streamers often have only a Live tab (no uploaded videos).
+                target = target[:-len("/videos")] + "/streams"
+                entries = lister(target, limit)
         except Exception as exc:
             log(f"Source {source} failed: {type(exc).__name__}: {exc}")
             continue

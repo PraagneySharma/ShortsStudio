@@ -92,6 +92,12 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([c["id"] for c in found], ["a1", "b1", "a2", "b2"])
         self.assertTrue(found[0]["url"].endswith("v=a1"))
 
+    def test_channel_without_videos_tab_falls_back_to_streams(self):
+        lists = {"https://www.youtube.com/@StableRonaldo/streams": [entry("s1")]}
+        found = daily.discover(config(sources=[{"channel": "@StableRonaldo"}]), self.history,
+                               lister=lambda t, n: lists.get(t, []), log=lambda m: None)
+        self.assertEqual([c["id"] for c in found], ["s1"])
+
     def test_failing_source_does_not_stop_others(self):
         def lister(target, limit):
             if "videos" in target:
