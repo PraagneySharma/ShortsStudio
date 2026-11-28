@@ -9,7 +9,9 @@ from pathlib import Path
 
 from ..config import DATA_ROOT
 
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
+SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
+          # Read-only, only to show which channel the sign-in picked.
+          "https://www.googleapis.com/auth/youtube.readonly"]
 PRIVATE_DIRECTORY = DATA_ROOT / ".private"
 TOKEN_FILE = PRIVATE_DIRECTORY / "youtube_token.json"
 DEFAULT_CLIENT_FILE = PRIVATE_DIRECTORY / "client_secret.json"
@@ -38,7 +40,7 @@ def get_credentials(client_file=None, *, token_file=TOKEN_FILE, interactive=True
     credentials = None
     if token_file.is_file():
         try:
-            credentials = Credentials.from_authorized_user_file(str(token_file), SCOPES)
+            credentials = Credentials.from_authorized_user_file(str(token_file))
         except ValueError:
             credentials = None
     if credentials and credentials.valid:
@@ -64,6 +66,17 @@ def get_credentials(client_file=None, *, token_file=TOKEN_FILE, interactive=True
                                         access_type="offline", prompt="consent")
     _save(credentials, token_file)
     return credentials
+
+
+def channel_title(credentials):
+    """Name of the channel these credentials upload to, or None if unknown."""
+    try:
+        from googleapiclient.discovery import build
+        youtube = build("youtube", "v3", credentials=credentials, cache_discovery=False)
+        items = youtube.channels().list(part="snippet", mine=True).execute().get("items") or []
+        return items[0]["snippet"]["title"] if items else None
+    except Exception:
+        return None
 
 
 def _quota_reason(exc):

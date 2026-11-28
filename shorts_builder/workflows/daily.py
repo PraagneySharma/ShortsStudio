@@ -446,6 +446,7 @@ def main(argv=None):
     install.add_argument("--time", default="10:00", help="local time, HH:MM (default 10:00)")
     sub.add_parser("uninstall", help="remove the scheduled task")
     sub.add_parser("status", help="show recent results")
+    sub.add_parser("whoami", help="show which YouTube channel uploads go to")
     args = parser.parse_args(argv)
 
     if args.command == "init":
@@ -455,8 +456,11 @@ def main(argv=None):
     if args.command == "auth":
         config = load_config()
         client = args.client or config.get("client_secret_file") or publishing.DEFAULT_CLIENT_FILE
-        publishing.get_credentials(client, interactive=True)
+        credentials = publishing.get_credentials(client, interactive=True)
         print(f"Signed in. Token saved to {publishing.TOKEN_FILE}")
+        title = publishing.channel_title(credentials)
+        print(f"Uploads will go to the YouTube channel: {title}" if title else
+              "Could not read the channel name; check YouTube Studio after the first upload.")
         return 0
     if args.command == "install":
         name = install_task(args.time)
@@ -465,6 +469,10 @@ def main(argv=None):
     if args.command == "uninstall":
         uninstall_task()
         print("Scheduled task removed.")
+        return 0
+    if args.command == "whoami":
+        credentials = publishing.get_credentials(interactive=False)
+        print(publishing.channel_title(credentials) or "Unknown (sign in again with `daily auth`)")
         return 0
     if args.command == "status":
         history = History()
