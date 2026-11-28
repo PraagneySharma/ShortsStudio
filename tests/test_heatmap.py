@@ -131,6 +131,67 @@ class CaptionTrackTests(unittest.TestCase):
         self.assertEqual(heatmap._caption_track({}), (None, False))
 
 
+class SceneCutTests(unittest.TestCase):
+    @staticmethod
+    def scenes(*parts, fps=10):
+        """Synthetic frames: each part is (seconds, kind)."""
+        import numpy as np
+        rng = np.random.default_rng(1)
+        frames = []
+        for seconds, kind in parts:
+            for i in range(int(seconds * fps)):
+                if kind == "red":
+                    f = np.zeros((36, 64, 3), np.uint8)
+                    f[..., 0] = 200
+                    f[:18, :, 1] = 40 + i % 5          # a little motion
+                elif kind == "blue":
+                    f = np.zeros((36, 64, 3), np.uint8)
+                    f[..., 2] = 180
+                    f[:, :32, 1] = 120
+                else:                                  # red room seen from another angle
+                    f = np.zeros((36, 64, 3), np.uint8)
+                    f[..., 0] = 190
+                    f[18:, :, 1] = 45
+                f = np.clip(f.astype(int) + rng.integers(-6, 7, f.shape), 0, 255)
+                frames.append(f.astype(np.uint8))
+        return np.stack(frames)
+
+    def test_finds_cut_between_unrelated_scenes_only(self):
+        from shorts_builder.processing.scene_cuts import find_cuts
+        cuts = find_cuts(self.scenes((6, "red"), (4, "red2"), (6, "blue")))
+        self.assertEqual(len(cuts), 1)
+        self.assertAlmostEqual(cuts[0], 10.0, delta=0.2)
+
+    def test_trim_keeps_hottest_long_scene_and_steps_off_words(self):
+        m = Moment(100.0, 124.0, 0.5, file=Path("x.mp4"), file_offset=97.0,
+                   words=[{"start": 105.8, "end": 106.3, "text": "split"},
+                          {"start": 110.0, "end": 110.4, "text": "ok"}])
+        buckets = [(90, 106, 0.2), (106, 130, 0.9)]
+        self.assertTrue(heatmap.trim_to_scene(m, [95.0, 106.0, 140.0], buckets, 127.0))
+        self.assertEqual((m.start, m.end), (106.3, 124.0))   # after the split word
+        self.assertEqual(m.scene, (106.0, 127.0))
+        self.assertAlmostEqual(m.heat, 0.9)
+        m.end = 129.0                                         # a later re-snap ...
+        heatmap.keep_in_scene(m)
+        self.assertEqual(m.end, 127.0)                        # ... stays in the scene
+
+    def test_short_edge_piece_grows_into_rest_of_its_scene(self):
+        # The window starts 2s into a scene that began at 97 (the padding).
+        m = Moment(100.0, 124.0, 0.5, file=Path("x.mp4"), file_offset=97.0,
+                   words=[{"start": 96.5, "end": 97.4, "text": "hey"}])
+        self.assertTrue(heatmap.trim_to_scene(m, [109.0, 117.0], (), 127.0, min_len=8))
+        # 100-109 is 9s; 3s more of the same scene, moved off the word that ends at 97.4.
+        self.assertEqual((m.start, m.end), (97.4, 109.0))
+
+    def test_trim_rejects_clip_made_of_short_scenes(self):
+        m = Moment(0.0, 20.0, 0.5)
+        self.assertFalse(heatmap.trim_to_scene(m, [5.0, 11.0, 17.0], file_end=21.0))
+        self.assertEqual((m.start, m.end), (0.0, 20.0))
+        clean = Moment(0.0, 20.0, 0.5)
+        self.assertTrue(heatmap.trim_to_scene(clean, [30.0]))
+        self.assertEqual((clean.start, clean.end, clean.scene), (0.0, 20.0, (0.0, 30.0)))
+
+
 class AiTextTests(unittest.TestCase):
     def moments(self):
         return [Moment(i * 30, i * 30 + 20, 1 - i / 10, rank=i + 1,
@@ -139,10 +200,16 @@ class AiTextTests(unittest.TestCase):
 
     def test_without_key_uses_editable_fallback(self):
         with patch.dict("os.environ", {}, clear=True):
-            title, captions, model = ai_text.write_hooks("Some Video", self.moments())
+            title, captions, model = ai_text.write_hooks("Some Video", self.moments(),
+                                                         channel="StableRonaldo")
         self.assertIsNone(model)
-        self.assertTrue(title)
+        self.assertEqual(title, "Top 5 StableRonaldo FUNNIEST Moments")
         self.assertEqual(len(captions), 5)
+        self.assertEqual(captions[0], "He NEVER Saw This Coming")
+
+    def test_title_lines_keep_name_together(self):
+        self.assertEqual(fast_render.title_lines("Top 5 Stable Ronaldo FUNNIEST Moments"),
+                         [["Top", "5", "Stable", "Ronaldo"], ["FUNNIEST", "Moments"]])
 
     def test_parses_model_json_and_tries_next_free_model(self):
         calls = []
@@ -155,15 +222,17 @@ class AiTextTests(unittest.TestCase):
             calls.append(body["model"])
             if len(calls) == 1:
                 raise RuntimeError("rate limited")
-            answer = {"title": "The SECRET Nobody Noticed 🔥", "captions": [
+            answer = {"creator": "Stable Ronaldo", "kind": "funniest 🔥", "captions": [
                 "Was He Wrong Here?", "Nobody Expected This", "Who Is Right?",
                 "This Changed Everything For Them Forever And Ever", "Wait For It"]}
             return json.dumps({"choices": [{"message": {"content": "```json\n" + json.dumps(answer) + "\n```"}}]})
 
-        title, captions, model = ai_text.write_hooks("V", self.moments(), key="k", request_fn=fake)
+        title, captions, model = ai_text.write_hooks(
+            "Stable Ronaldo Being THE CLIP For 1 Hour", self.moments(), channel="Clips Daily",
+            key="k", request_fn=fake)
         self.assertEqual(calls[0], "meta-llama/llama-3.3-70b-instruct:free")
         self.assertEqual(model, "x/a:free")
-        self.assertEqual(title, "The SECRET Nobody Noticed")
+        self.assertEqual(title, "Top 5 Stable Ronaldo FUNNIEST Moments")
         self.assertTrue(all(len(c) <= ai_text.CAPTION_MAX_CHARS for c in captions))
 
     def test_empty_reasoning_answer_moves_to_next_model(self):
@@ -177,14 +246,18 @@ class AiTextTests(unittest.TestCase):
             if len(bodies) == 1:  # reasoning model ran out of tokens before answering
                 return json.dumps({"choices": [{"finish_reason": "length",
                                                 "message": {"content": "", "reasoning": "..."}}]})
-            answer = {"title": "He NEVER Saw It", "captions": ["A?", "B?", "C?", "D?", "E?"]}
+            answer = {"creator": "Made Up Person", "kind": "WILDEST",
+                      "captions": ["He NEVER Saw It", "B?", "C?", "D?", "E?"]}
             return json.dumps({"choices": [{"message": {"content": json.dumps(answer)}}]})
 
         notes = []
-        title, captions, model = ai_text.write_hooks("V", self.moments(), key="k",
-                                                     request_fn=fake, progress=notes.append)
+        title, captions, model = ai_text.write_hooks("V", self.moments(), channel="StableRonaldo",
+                                                     key="k", request_fn=fake,
+                                                     progress=notes.append)
         self.assertEqual(model, "y/other:free")
-        self.assertEqual(title, "He NEVER Saw It")
+        # A creator name that isn't in the title or channel falls back to the channel.
+        self.assertEqual(title, "Top 5 StableRonaldo WILDEST Moments")
+        self.assertEqual(captions[0], "He NEVER Saw It")
         # Leave room for models that reason before they answer.
         self.assertGreaterEqual(bodies[0]["max_tokens"], 2000)
 

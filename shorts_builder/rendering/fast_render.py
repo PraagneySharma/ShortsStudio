@@ -54,6 +54,37 @@ def _ff_path(path):
 
 
 # ---------------------------------------------------------------- overlays
+def title_lines(title, size=75, max_width=W - 60):
+    """Split the title into at most three lines of even width, as few as fit.
+
+    "Top 5 Stable Ronaldo FUNNIEST Moments" -> "Top 5 Stable Ronaldo" /
+    "FUNNIEST Moments", rather than breaking every third word.
+    """
+    words = (title or "").split()
+    if not words:
+        return []
+    font = _font(size)
+
+    def width(line):
+        return font.getlength(" ".join(line))
+
+    def splits(n, lines):
+        if lines == 1:
+            yield [words[n:]]
+            return
+        for cut in range(n + 1, len(words) - lines + 2):
+            for rest in splits(cut, lines - 1):
+                yield [words[n:cut]] + rest
+
+    for count in range(1, min(3, len(words)) + 1):
+        if count == 1 and len(words) > 3:
+            continue
+        best = min(splits(0, count), key=lambda ls: max(width(l) for l in ls))
+        if max(width(l) for l in best) <= max_width or count == min(3, len(words)):
+            return best
+    return [words]
+
+
 def draw_static_overlay(path, title, captions, revealed):
     """Hook title at the top plus the 1–5 list; only `revealed` ranks show text.
 
@@ -61,9 +92,7 @@ def draw_static_overlay(path, title, captions, revealed):
     """
     image = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    words = (title or "").split()
-    per_line = 2 if len(words) <= 4 else 3
-    lines = [words[i:i + per_line] for i in range(0, len(words), per_line)][:3]
+    lines = title_lines(title)
     for row, line in enumerate(lines):
         font = _fit(" ".join(line), 75, W - 60)
         gap = font.getlength(" ")

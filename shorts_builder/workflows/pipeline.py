@@ -15,6 +15,7 @@ from ..processing.feedback import FeedbackStore
 from ..processing.clips import split_video
 from ..rendering.top_five import render_top_five
 from ..processing.preview import capture_frame, play_excerpt
+from ..processing.scene_cuts import detect_cuts
 from ..services.discovery import search_youtube, download_video
 from ..services.publishing import upload_video
 from ..services import heatmap, ai_text
@@ -32,6 +33,7 @@ class AutoProject:
     title: str = ""
     transcript_source: str | None = None
     model: str | None = None
+    channel: str = ""           # YouTube channel name (uploader), "" if unknown
 
 
 def _stage(progress, lo, hi):
@@ -104,9 +106,12 @@ class StudioWorkflow:
             heatmap.snap_to_speech(moment, words, duration)
         heatmap.resolve_overlaps(moments)
         folder = self.root / "source_videos" / "sections"
-        heatmap.download_sections(info, moments, folder, _stage(progress, 0.08, 0.8))
+        heatmap.download_sections(info, moments, folder, _stage(progress, 0.08, 0.78))
+        moments = self.split_at_scene_cuts(moments, buckets, duration,
+                                           _stage(progress, 0.78, 0.8))
         project = AutoProject(url, info.get("id") or "", info.get("title") or "Untitled",
-                              duration, moments, moments[:5], transcript_source=source)
+                              duration, moments, moments[:5], transcript_source=source,
+                              channel=info.get("channel") or info.get("uploader") or "")
         if not words:
             project.transcript_source = "Whisper (on this computer)"
             for index, moment in enumerate(project.selected):
@@ -116,6 +121,32 @@ class StudioWorkflow:
                 self.transcribe_moment(moment, duration, whisper_model)
         self.write_captions(project, _stage(progress, 0.92, 1.0), api_key=api_key, model=model)
         return project
+
+    @staticmethod
+    def split_at_scene_cuts(moments, buckets, duration, progress=None):
+        """Trim each clip to one continuous scene so compilations don't show
+        extra mini-clips. Clips with no long enough scene go to the end of the
+        list and are only used when fewer than five clips are left."""
+        from concurrent.futures import ThreadPoolExecutor
+        if progress:
+            progress(Progress(0.0, "Checking clips for scene cuts"))
+
+        def check(moment):
+            if not moment.file:
+                return []
+            return detect_cuts(moment.file, moment.file_offset)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            all_cuts = list(pool.map(check, moments))
+        kept, spare = [], []
+        for moment, cuts in zip(moments, all_cuts):
+            file_end = min(duration, moment.end + heatmap.DOWNLOAD_PADDING)
+            (kept if heatmap.trim_to_scene(moment, cuts, buckets, file_end) else spare).append(moment)
+        kept.sort(key=lambda m: -m.heat)
+        if progress:
+            trimmed = sum(1 for m, c in zip(moments, all_cuts) if c)
+            progress(Progress(1.0, f"Scene check done ({trimmed} clip(s) had cuts nearby)"))
+        return kept + spare
 
     def transcribe_moment(self, moment, duration, whisper_model="base"):
         """Local Whisper on just this section, when YouTube had no captions."""
@@ -129,6 +160,7 @@ class StudioWorkflow:
         file_end = moment.file_offset + (moment.end - moment.start) + 2 * heatmap.DOWNLOAD_PADDING
         heatmap.snap_to_speech(moment, moment.words, min(duration, file_end))
         moment.start = max(moment.start, moment.file_offset)
+        heatmap.keep_in_scene(moment)
         return moment
 
     @staticmethod
@@ -145,7 +177,8 @@ class StudioWorkflow:
             self.transcribe_moment(moment, project.duration)
         heatmap.resolve_overlaps(project.selected)
         title, captions, used = ai_text.write_hooks(
-            project.video_title, project.selected, key=api_key, model=model, progress=progress)
+            project.video_title, project.selected, channel=project.channel,
+            key=api_key, model=model, progress=progress)
         project.title, project.model = title, used
         for moment, caption in zip(project.selected, captions):
             moment.caption = caption

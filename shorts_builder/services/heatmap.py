@@ -22,6 +22,7 @@ from .discovery import (VideoDownloadError, _DownloadLogger, _error_message,
 MAX_CLIP_SECONDS = 29.0      # every clip stays under 30 seconds
 TARGET_CLIP_SECONDS = 24.0
 MIN_CLIP_SECONDS = 12.0
+MIN_SCENE_SECONDS = 8.0      # shortest clip kept after trimming at a scene cut
 DOWNLOAD_PADDING = 3.0       # extra seconds either side so cuts can snap to speech
 VIDEO_FORMAT = ("bv*[height<=1080][ext=mp4]+ba[ext=m4a]/"
                 "b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b")
@@ -171,6 +172,77 @@ def resolve_overlaps(moments):
             if crossing and crossing[0]["start"] > a.start:
                 a.end = round(crossing[0]["start"], 3)
     return moments
+
+
+def trim_to_scene(moment, cuts, buckets=(), file_end=None, min_len=MIN_SCENE_SECONDS):
+    """Keep one continuous scene: the part of the clip between hard cuts.
+
+    `cuts` are scene cuts in original-video seconds (see processing.scene_cuts).
+    The piece with the most replay heat wins (its length when there is no
+    heatmap). A short piece at the window's edge grows into the rest of its
+    scene, up to MIN_CLIP_SECONDS. Edges move off any word the cut splits. Sets `moment.scene` to
+    the scene's bounds so later re-snapping can't cross the cut again, and
+    returns False when no piece is at least `min_len` long (the moment is
+    left unchanged then).
+    """
+    lo = moment.file_offset if moment.file else 0.0
+    hi = file_end if file_end is not None else float("inf")
+    inner = sorted(c for c in cuts if moment.start < c < moment.end)
+    before = [c for c in cuts if c <= moment.start]
+    after = [c for c in cuts if c >= moment.end]
+    scene_lo = max([lo] + before)
+    scene_hi = min([hi] + after)
+    if not inner:
+        moment.scene = (scene_lo, scene_hi)
+        return True
+    edges = [moment.start] + inner + [moment.end]
+    pieces = []
+    for a, b in zip(edges, edges[1:]):
+        # Step off any word the cut runs through: it belongs to the other scene.
+        start, end = a, b
+        if a in inner:
+            start = max([a] + [w["end"] for w in moment.words if w["start"] < a < w["end"]])
+        if b in inner:
+            end = min([b] + [w["start"] for w in moment.words if w["start"] < b < w["end"]])
+        # A short piece at the window's edge may continue past it (the
+        # download has padding): take more of the same scene to reach a
+        # normal clip length.
+        need = MIN_CLIP_SECONDS - (end - start)
+        if need > 0 and a == edges[0]:
+            start = _word_edge(moment.words, max(scene_lo, start - need), scene_lo, start)
+        need = MIN_CLIP_SECONDS - (end - start)
+        if need > 0 and b == edges[-1]:
+            end = _word_edge(moment.words, min(scene_hi, end + need), end, scene_hi)
+        if end - start < min_len:
+            continue
+        weight = (_mean_heat(buckets, start, end) if buckets else 1.0) * (end - start)
+        pieces.append((weight, start, end, a, b))
+    if not pieces:
+        return False
+    _, start, end, a, b = max(pieces)
+    moment.start, moment.end = round(start, 3), round(end, 3)
+    moment.scene = (scene_lo if a == edges[0] else a, scene_hi if b == edges[-1] else b)
+    if buckets:
+        moment.heat = round(_mean_heat(buckets, moment.start, moment.end), 4)
+    return True
+
+
+def _word_edge(words, t, lo, hi):
+    """`t`, or the nearest word boundary in [lo, hi] when `t` falls inside a word."""
+    for w in words:
+        if w["start"] < t < w["end"]:
+            options = [x for x in (w["start"], w["end"]) if lo <= x <= hi]
+            return min(options, key=lambda x: abs(x - t)) if options else t
+    return t
+
+
+def keep_in_scene(moment):
+    """Pull the edges back inside `moment.scene` after a re-snap."""
+    if moment.scene:
+        a, b = moment.scene
+        moment.start = round(max(moment.start, a), 3)
+        moment.end = round(min(moment.end, b), 3)
+    return moment
 
 
 # ---------------------------------------------------------------- transcript
