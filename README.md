@@ -41,7 +41,11 @@ This opens the desktop window. You do **not** need an API key to use local clip 
 3. **Create:** Choose your exported clip folder and click **Generate Top 5**. At least five clips are required.
 4. **Publish (optional):** Select the finished MP4, enter the title and description, select your local Google OAuth client JSON, and explicitly click **Upload to YouTube**.
 
-Smart Detection combines visual changes and speech continuity; it **does not always know where a complete moment ends**. Check the cuts before exporting. Uploading is never automatic.
+Smart Detection combines visual changes and speech continuity; it **does not always know where a complete moment ends**. Check the cuts before exporting. The app never uploads on its own; uploads happen only when you click **Upload to YouTube** or turn on the daily autopilot.
+
+## Daily autopilot (optional)
+
+`py -3.13 -m shorts_builder daily run` finds new videos from the channels and searches in `automation.json`, makes a Top 5 Short from each, and uploads them. `daily install` schedules it every day. Setup, settings and YouTube's upload limits are in [Daily autopilot](docs/AUTOMATION.md).
 
 For feature details and troubleshooting, see the [User Guide](docs/USER_GUIDE.md).
 
