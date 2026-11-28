@@ -92,3 +92,7 @@ models/
 
 # Output videos (uncomment if you want to exclude all outputs)
 # Keep example outputs commented out above, or remove this section entirely
+
+# Alternate build outputs
+build_new/
+dist_new/

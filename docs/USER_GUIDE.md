@@ -10,6 +10,19 @@ Search YouTube and select a video, or choose an existing local video. Confirm th
 
 Downloaded videos default to `source_videos/`. The app's folder chooser can override the destination.
 
+## Auto Top 5 (most replayed)
+
+The fastest way to make a Short. Paste a YouTube link (or select a search result on Discover and click **Top 5 from most replayed**), confirm your reuse rights, then click **Find top moments**.
+
+1. The app reads YouTube's "most replayed" heatmap and picks the hottest non-overlapping moments, each under 30 seconds, with cut points moved to pauses in speech. Videos without a heatmap (usually new or low-view videos) are skipped.
+2. Only those moments are downloaded (a few seconds of padding each), in parallel, with a progress bar.
+3. The transcript comes from YouTube's own captions. If the video has none, local Whisper transcribes just the five clips.
+4. A text model on OpenRouter writes the hook title for the top of the screen and one curiosity/debate caption per clip. Paste a key in the page or set `OPENROUTER_API_KEY` (`setx OPENROUTER_API_KEY "sk-or-..."`, then reopen the app). Free `:free` models are tried automatically; set `SHORTS_TEXT_MODEL` to force one. Without a key you get simple captions to edit.
+5. Review: tick exactly five clips, edit the title and captions, use **Preview** and **Play clip** on the side. Ranks follow replay heat (1 = most replayed). Clips play as 3, 5, 2, 4, 1.
+6. **Render Short** renders each clip in one FFmpeg pass (NVIDIA, Intel or AMD GPU encoder when available, otherwise CPU), in parallel, and joins them without re-encoding. Output goes to `studio_output/top5_<video id>_<time>/short.mp4` with a `short.json` summary.
+
+Free OpenRouter models are limited to 20 requests a minute and 50 a day, or 1,000 a day once you have bought at least 10 credits. One Short uses one or two requests.
+
 ## 2. Review and find moments
 
 Choose **Fast** or **Smart**:

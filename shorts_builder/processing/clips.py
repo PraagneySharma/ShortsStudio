@@ -4,6 +4,7 @@ from datetime import datetime
 import csv
 import math
 from .media import run, probe_video
+from ..models import Progress
 from ..config import EncodingSettings
 
 def split_video(filename, cuts, destination, progress=None, *, encoding=None):
@@ -32,7 +33,7 @@ def split_video(filename, cuts, destination, progress=None, *, encoding=None):
             writer.writerow([index, f"{a:.3f}", f"{b:.3f}", f"{b-a:.3f}"])
     report = progress or (lambda msg: None)
     for i, (a, b) in enumerate(zip(edges, edges[1:])):
-        report(f"Exporting clip {i+1}/{len(edges)-1}")
+        report(Progress(i / (len(edges)-1), f"Exporting clip {i+1}/{len(edges)-1}"))
         proc = run(["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error",
                     "-ss", f"{a:.3f}", "-i", str(filename), "-t", f"{b-a:.3f}",
                     "-map", "0:v:0", "-map", "0:a?", "-c:v", encoding.video_codec,

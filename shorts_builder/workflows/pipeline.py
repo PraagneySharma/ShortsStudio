@@ -3,9 +3,12 @@
 The workflow layer coordinates services; it doesn't own widgets or credentials.
 No download or publish occurs implicitly when analyzing or rendering.
 """
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from ..config import ROOT, AnalysisSettings
+from ..models import Progress
 from ..processing.boundaries import analyze_video
 from ..processing.smart import analyze_smart
 from ..processing.feedback import FeedbackStore
@@ -14,6 +17,36 @@ from ..rendering.top_five import render_top_five
 from ..processing.preview import capture_frame, play_excerpt
 from ..services.discovery import search_youtube, download_video
 from ..services.publishing import upload_video
+from ..services import heatmap, ai_text
+
+
+@dataclass
+class AutoProject:
+    """A video's most-replayed candidates, ready for review and rendering."""
+    url: str
+    video_id: str
+    video_title: str
+    duration: float
+    candidates: list            # Moments by heat, the first five are selected
+    selected: list = field(default_factory=list)
+    title: str = ""
+    transcript_source: str | None = None
+    model: str | None = None
+
+
+def _stage(progress, lo, hi):
+    """Map a sub-step's 0..1 progress into [lo, hi] of the whole job."""
+    if not progress:
+        return None
+    last = [lo]
+
+    def report(update):
+        if isinstance(update, Progress):
+            last[0] = lo + (hi - lo) * max(0.0, min(1.0, update.fraction))
+            progress(Progress(last[0], update.text))
+        else:
+            progress(Progress(last[0], str(update)))
+    return report
 
 
 class StudioWorkflow:
@@ -46,6 +79,94 @@ class StudioWorkflow:
     def export(self, filename, cuts, destination=None, progress=None):
         destination = destination or (self.root / "studio_output" / Path(filename).stem)
         return split_video(filename, cuts, destination, progress)
+
+    # ------------------------------------------------ heatmap Top 5
+    def auto_prepare(self, url, progress=None, *, api_key=None, model=None,
+                     candidates=8, whisper_model="base"):
+        """Find the most replayed moments, download only them and write captions.
+
+        Raises heatmap.NoHeatmapError when YouTube has no replay data, so the
+        caller can skip the video.
+        """
+        info = heatmap.fetch_info(url, _stage(progress, 0.0, 0.05))
+        buckets = heatmap.heatmap_of(info)
+        if not buckets:
+            raise heatmap.NoHeatmapError(
+                "YouTube has no 'most replayed' data for this video "
+                "(usually it is too new or has too few views). Skipped.")
+        duration = float(info.get("duration") or buckets[-1][1])
+        moments = heatmap.pick_moments(buckets, duration, count=candidates)
+        if len(moments) < 5:
+            raise heatmap.NoHeatmapError("This video is too short for five separate clips. Skipped.")
+        words, source = heatmap.fetch_transcript(info, _stage(progress, 0.05, 0.08))
+        for moment in moments:
+            moment.words = words
+            heatmap.snap_to_speech(moment, words, duration)
+        heatmap.resolve_overlaps(moments)
+        folder = self.root / "source_videos" / "sections"
+        heatmap.download_sections(info, moments, folder, _stage(progress, 0.08, 0.8))
+        project = AutoProject(url, info.get("id") or "", info.get("title") or "Untitled",
+                              duration, moments, moments[:5], transcript_source=source)
+        if not words:
+            project.transcript_source = "Whisper (on this computer)"
+            for index, moment in enumerate(project.selected):
+                if progress:
+                    progress(Progress(0.8 + 0.12 * index / 5,
+                                      f"Transcribing clip {index + 1}/5 on this computer"))
+                self.transcribe_moment(moment, duration, whisper_model)
+        self.write_captions(project, _stage(progress, 0.92, 1.0), api_key=api_key, model=model)
+        return project
+
+    def transcribe_moment(self, moment, duration, whisper_model="base"):
+        """Local Whisper on just this section, when YouTube had no captions."""
+        if moment.words or not moment.file:
+            return moment
+        from ..processing.transcript import transcribe_video
+        data = transcribe_video(moment.file, model=whisper_model, cache_root=self.root)
+        moment.words = [{"start": w["start"] + moment.file_offset,
+                         "end": w["end"] + moment.file_offset,
+                         "text": w["text"]} for w in data.get("words", [])]
+        file_end = moment.file_offset + (moment.end - moment.start) + 2 * heatmap.DOWNLOAD_PADDING
+        heatmap.snap_to_speech(moment, moment.words, min(duration, file_end))
+        moment.start = max(moment.start, moment.file_offset)
+        return moment
+
+    @staticmethod
+    def rank_selected(project):
+        """Rank the chosen five by replay heat: 1 is the most replayed."""
+        project.selected.sort(key=lambda m: -m.heat)
+        for rank, moment in enumerate(project.selected, start=1):
+            moment.rank = rank
+        return project.selected
+
+    def write_captions(self, project, progress=None, *, api_key=None, model=None):
+        self.rank_selected(project)
+        for moment in project.selected:
+            self.transcribe_moment(moment, project.duration)
+        heatmap.resolve_overlaps(project.selected)
+        title, captions, used = ai_text.write_hooks(
+            project.video_title, project.selected, key=api_key, model=model, progress=progress)
+        project.title, project.model = title, used
+        for moment, caption in zip(project.selected, captions):
+            moment.caption = caption
+        if progress:
+            progress(Progress(1.0, f"Captions written by {used}" if used else
+                              "Simple captions added (no AI key or model available)"))
+        return project
+
+    def auto_render(self, project, progress=None, output_folder=None):
+        if len(project.selected) != 5:
+            raise ValueError("Choose exactly five clips.")
+        if not project.title.strip() or not all(m.caption.strip() for m in project.selected):
+            raise ValueError("Every clip needs a caption, and the Short needs a title.")
+        self.rank_selected(project)
+        for moment in project.selected:
+            self.transcribe_moment(moment, project.duration)
+        heatmap.resolve_overlaps(project.selected)
+        from ..rendering.fast_render import render_short
+        folder = output_folder or (self.root / "studio_output" /
+                                   f"top5_{project.video_id}_{datetime.now():%Y%m%d_%H%M%S}")
+        return render_short(project.selected, project.title, folder, progress)
 
     def render(self, clips_folder, output_folder, progress=None):
         return render_top_five(clips_folder, output_folder, progress)
