@@ -61,6 +61,16 @@ class DiscoverPage:
         self.button(actions, "Download selected", self.download_selected, width=190).pack(side="left", padx=(0, 8))
         self.button(actions, "Use local video", self.open_local_video,
                     secondary=True, width=160).pack(side="left")
+        self.button(actions, "Top 5 from most replayed", self.auto_from_selected,
+                    secondary=True, width=210).pack(side="left", padx=(8, 0))
+
+    def auto_from_selected(self):
+        if not self.selected_video:
+            messagebox.showinfo("Select source", "Select a search result first.")
+            return
+        self.auto_url = self.selected_video["url"]
+        self.rights_confirmed = bool(self.rights_var.get())
+        self.show_page("Auto Top 5")
 
     def search(self, query):
         self.query_text = query.strip()

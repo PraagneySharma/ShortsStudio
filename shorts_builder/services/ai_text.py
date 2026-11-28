@@ -1,0 +1,159 @@
+"""Hook title and per-clip captions written by a text model on OpenRouter.
+
+Sends only the video title and the five short transcripts (text, no video,
+no file paths). Without a key, simple local captions are used so the user
+can still edit them before rendering.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
+# Tried in order among the free models currently listed; any :free model works.
+PREFERRED_FREE = ("llama-3.3-70b", "deepseek", "qwen3", "gemini", "gemma", "gpt-oss",
+                  "mistral-small", "llama")
+TITLE_MAX_WORDS = 7
+CAPTION_MAX_CHARS = 30
+
+SYSTEM = (
+    "You write on-screen text for YouTube Shorts ranking compilations. "
+    "You get a video's title and five clips ranked by how often viewers "
+    "replayed them (rank 1 = most replayed), each with its transcript.\n"
+    "1. title: the hook shown at the very top, which works as the thumbnail. "
+    f"At most {TITLE_MAX_WORDS} words. Frame it around stakes, absolutes or "
+    "secrets (e.g. 'He NEVER Should Have Said This', 'The SECRET Nobody "
+    "Noticed', 'This Cost Him EVERYTHING'). Put the one or two most "
+    "important words in ALL CAPS; the rest in Title Case.\n"
+    f"2. captions: one per clip, at most {CAPTION_MAX_CHARS} characters, shown "
+    "next to its rank number for the whole video. Each must create curiosity "
+    "or spark debate about that specific clip without spoiling the punchline "
+    "(e.g. 'Was He Wrong Here?', 'Nobody Expected This Answer').\n"
+    "Base everything on what is actually said. No emojis, hashtags, quotes, "
+    "slurs or made-up facts. Reply with JSON only: "
+    '{"title": "...", "captions": ["rank 1", "rank 2", "rank 3", "rank 4", "rank 5"]}'
+)
+
+
+def api_key(explicit=None):
+    return (explicit or os.environ.get("OPENROUTER_API_KEY") or "").strip()
+
+
+def _post(payload, key, timeout=60, request_fn=None):
+    request = Request(ENDPOINT, data=json.dumps(payload).encode("utf-8"), method="POST",
+                      headers={"Authorization": "Bearer " + key,
+                               "Content-Type": "application/json",
+                               "X-Title": "Shorts Studio"})
+    if request_fn:
+        return json.loads(request_fn(request))
+    with urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read())
+
+
+def free_models(request_fn=None, timeout=20):
+    """IDs of currently listed free text models, best guesses first."""
+    try:
+        if request_fn:
+            data = json.loads(request_fn(Request(MODELS_ENDPOINT)))
+        else:
+            with urlopen(Request(MODELS_ENDPOINT), timeout=timeout) as response:
+                data = json.loads(response.read())
+    except Exception:
+        return []
+    ids = []
+    for model in data.get("data", []):
+        mid = str(model.get("id", ""))
+        arch = model.get("architecture") or {}
+        outputs = arch.get("output_modalities") or ["text"]
+        if mid.endswith(":free") and "text" in outputs:
+            ids.append(mid)
+
+    def rank(mid):
+        for i, word in enumerate(PREFERRED_FREE):
+            if word in mid:
+                return i
+        return len(PREFERRED_FREE)
+    return sorted(ids, key=rank)
+
+
+def _clean(text, limit):
+    text = re.sub(r"[^\w\s'?!.,&%$#-]", "", str(text or ""), flags=re.UNICODE)
+    text = re.sub(r"\s+", " ", text).strip().strip("\"'")
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(",.-") or text[:limit]
+    return text
+
+
+def _parse(content, count):
+    text = str(content).strip()
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    data = json.loads(match.group(0) if match else text)
+    title = " ".join(_clean(data.get("title"), 80).split()[:TITLE_MAX_WORDS])
+    captions = [_clean(c, CAPTION_MAX_CHARS) for c in (data.get("captions") or [])][:count]
+    if not title or len(captions) < count or not all(captions):
+        raise ValueError("The model's answer was missing the title or a caption.")
+    return title, captions
+
+
+FALLBACK_CAPTIONS = ("Wait For The Ending", "Was He Wrong Here?", "Nobody Saw This Coming",
+                     "Who's Right Here?", "This Got Out Of Hand", "Did He Mean It?",
+                     "Everyone Missed This", "Would You Do This?")
+
+
+def fallback_text(video_title, moments):
+    """Local captions when no model is available; the user can edit them."""
+    words = re.sub(r"[^\w\s']", " ", video_title or "").split()
+    subject = " ".join(words[:3]) or "This"
+    title = _clean(f"{subject}'s Most REPLAYED Moments", 80)
+    captions = [FALLBACK_CAPTIONS[i % len(FALLBACK_CAPTIONS)] for i in range(len(moments))]
+    return title, captions
+
+
+def write_hooks(video_title, moments, *, key=None, model=None, progress=None,
+                request_fn=None):
+    """Return (title, captions, model_used). Falls back to local text on failure."""
+    key = api_key(key)
+    if not key:
+        title, captions = fallback_text(video_title, moments)
+        return title, captions, None
+    clips = "\n\n".join(f"Rank {m.rank} ({m.duration:.0f}s): {m.text(900) or '[no speech]'}"
+                        for m in moments)
+    # Many free models reason before answering and count that against
+    # max_tokens; a small budget ends in an empty answer (finish: length).
+    payload = {"temperature": 0.8, "max_tokens": 4000,
+               "reasoning": {"effort": "low", "exclude": True},
+               "messages": [{"role": "system", "content": SYSTEM},
+                            {"role": "user", "content":
+                             f"Video title: {video_title}\n\n{clips}\n\n"
+                             f"Return exactly {len(moments)} captions in rank order."}]}
+    chosen = model or os.environ.get("SHORTS_TEXT_MODEL", "").strip()
+    candidates = [chosen] if chosen else []
+    candidates += [m for m in free_models(request_fn)[:4] if m not in candidates]
+    errors = []
+    for name in candidates:
+        if progress:
+            progress(f"Writing captions with {name}")
+        try:
+            response = _post({**payload, "model": name}, key, request_fn=request_fn)
+            choice = response["choices"][0]
+            content = choice["message"].get("content") or ""
+            if not content.strip():
+                errors.append(f"{name}: empty answer ({choice.get('finish_reason') or 'no reason'})")
+                continue
+            title, captions = _parse(content, len(moments))
+            return title, captions, name
+        except HTTPError as exc:
+            errors.append(f"{name}: HTTP {exc.code}")
+            if exc.code in (401, 402):
+                break
+        except Exception as exc:  # keep keys and payloads out of the UI
+            errors.append(f"{name}: {type(exc).__name__}")
+    title, captions = fallback_text(video_title, moments)
+    if progress:
+        progress("AI captions unavailable (" + "; ".join(errors[-4:]) +
+                 "). Using simple captions you can edit.")
+    return title, captions, None

@@ -9,9 +9,11 @@ try:
 except ImportError as error:
     raise SystemExit("Install UI packages: py -3.13 -m pip install -r requirements-studio.txt") from error
 from ..config import ROOT, DATA_ROOT
+from ..models import Progress
 from ..workflows.pipeline import StudioWorkflow
 from .theme import BG, SIDE, PANEL, SUBTLE, TEXT, MUTED, ACCENT, ACCENT_HOVER, BORDER, WHITE
 from .pages.discover import DiscoverPage
+from .pages.auto import AutoPage
 from .pages.review import ReviewPage
 from .pages.create import CreatePage
 from .pages.publish import PublishPage
@@ -19,9 +21,10 @@ from .pages.publish import PublishPage
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("dark-blue")
 
-class Studio(DiscoverPage, ReviewPage, CreatePage, PublishPage, ctk.CTk):
+class Studio(DiscoverPage, AutoPage, ReviewPage, CreatePage, PublishPage, ctk.CTk):
     STEPS = [
         ("Discover", "Find and save source videos"),
+        ("Auto Top 5", "Most replayed parts to a Short"),
         ("Review", "Detect and refine cuts"),
         ("Create", "Make your Top 5 video"),
         ("Publish", "Send to your channel"),
@@ -96,7 +99,7 @@ class Studio(DiscoverPage, ReviewPage, CreatePage, PublishPage, ctk.CTk):
         ctk.CTkLabel(sidebar, text="WORKFLOW", text_color=MUTED,
                      font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=26, pady=(35, 10))
         ctk.CTkLabel(sidebar,
-            text="Search  →  Review  →  Render  →  Upload",
+            text="Search  →  Auto Top 5  →  Upload\n\nor manual: Review  →  Create",
             text_color=MUTED, justify="left", wraplength=190,
             font=("Segoe UI", 12)).pack(anchor="w", padx=26)
         ctk.CTkLabel(sidebar, text="Source rights and final upload\nremain under your control.",
@@ -170,6 +173,8 @@ class Studio(DiscoverPage, ReviewPage, CreatePage, PublishPage, ctk.CTk):
             self.description = self.description_input.get("1.0", "end").strip()
             self.privacy = self.privacy_var.get()
             self.made_for_kids = bool(self.kids_var.get())
+        if self.page == "Auto Top 5":
+            self._auto_sync()
         self.page = name
         for title, button in self.nav_buttons.items():
             chosen = title == name
@@ -178,17 +183,20 @@ class Studio(DiscoverPage, ReviewPage, CreatePage, PublishPage, ctk.CTk):
         self.title_label.configure(text=name)
         for child in self.surface.winfo_children():
             child.destroy()
-        {"Discover": self.discover_page, "Review": self.review_page,
+        {"Discover": self.discover_page, "Auto Top 5": self.auto_page,
+         "Review": self.review_page,
          "Create": self.create_page, "Publish": self.publish_page}[name]()
 
-    def start_job(self, message, worker, callback):
+    def start_job(self, message, worker, callback, on_error=None):
         if self.busy:
             messagebox.showinfo("Job in progress", "Complete the running job first.")
             return
         self.busy = True
         self.success_callback = callback
+        self.error_callback = on_error
         self.status_label.configure(text="Working")
         self.activity.configure(text=message)
+        self.progress.configure(mode="indeterminate")
         self.progress.grid()
         self.progress.start()
         def background():
@@ -196,7 +204,7 @@ class Studio(DiscoverPage, ReviewPage, CreatePage, PublishPage, ctk.CTk):
                 result = worker(lambda detail: self.events.put(("log", detail)))
                 self.events.put(("done", result))
             except Exception as exc:
-                self.events.put(("failed", str(exc)))
+                self.events.put(("failed", exc))
         threading.Thread(target=background, daemon=True).start()
 
     def poll_events(self):
@@ -204,6 +212,13 @@ class Studio(DiscoverPage, ReviewPage, CreatePage, PublishPage, ctk.CTk):
             while True:
                 kind, detail = self.events.get_nowait()
                 if kind == "log":
+                    if isinstance(detail, Progress):
+                        if self.progress.cget("mode") != "determinate":
+                            self.progress.stop()
+                            self.progress.configure(mode="determinate")
+                        self.progress.set(max(0.0, min(1.0, detail.fraction)))
+                        self.status_label.configure(
+                            text=f"{round(max(0.0, min(1.0, detail.fraction)) * 100)}%")
                     self.activity.configure(text=str(detail))
                 elif kind in {"done", "failed"}:
                     self.busy = False
@@ -212,7 +227,9 @@ class Studio(DiscoverPage, ReviewPage, CreatePage, PublishPage, ctk.CTk):
                     self.status_label.configure(text="Ready" if kind == "done" else "Error")
                     if kind == "failed":
                         self.activity.configure(text=str(detail))
-                        messagebox.showerror("Operation failed", str(detail))
+                        handler = getattr(self, "error_callback", None)
+                        if not (handler and handler(str(detail), detail)):
+                            messagebox.showerror("Operation failed", str(detail))
                     else:
                         self.activity.configure(text="Completed successfully.")
                         if self.success_callback:

@@ -4,6 +4,8 @@ from urllib.parse import urlparse
 import re
 import shutil
 
+from ..models import Progress
+
 
 class VideoDownloadError(RuntimeError):
     """A media download failed with an actionable, user-facing message."""
@@ -81,13 +83,17 @@ def search_youtube(query, limit=12):
     return videos
 
 
+def _check_youtube_url(url):
+    host = (urlparse(url).hostname or "").lower()
+    if host not in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}:
+        raise ValueError("Expected a YouTube URL.")
+
+
 def download_video(url, output_dir, progress=None):
     """Download a user-selected video following explicit confirmation of reuse rights."""
     import yt_dlp
 
-    host = (urlparse(url).hostname or "").lower()
-    if host not in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}:
-        raise ValueError("Expected a YouTube URL.")
+    _check_youtube_url(url)
 
     if progress:
         progress(f"Starting download with yt-dlp {yt_dlp.version.__version__}…")
@@ -104,9 +110,9 @@ def download_video(url, output_dir, progress=None):
         received = update.get("downloaded_bytes", 0)
         if total:
             percentage = min(100, int(received * 100 / total))
-            if percentage >= last_percentage + 5:
+            if percentage != last_percentage:
                 last_percentage = percentage
-                progress(f"Downloading media: {percentage}%")
+                progress(Progress(received / total, "Downloading video"))
 
     options = {
         "outtmpl": str(folder / "%(title).100B_%(id)s.%(ext)s"),

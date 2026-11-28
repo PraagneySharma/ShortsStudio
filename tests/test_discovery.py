@@ -55,8 +55,8 @@ class DownloadServiceTests(TestCase):
             configuration["progress_hooks"][0]({"status": "downloading",
                                                  "total_bytes": 100,
                                                  "downloaded_bytes": 50})
-            self.assertTrue(any("50%" in text for text in updates))
-            self.assertTrue(any("saved successfully" in text for text in updates))
+            self.assertTrue(any("50%" in str(text) for text in updates))
+            self.assertTrue(any("saved successfully" in str(text) for text in updates))
 
     @patch("yt_dlp.YoutubeDL")
     def test_403_from_youtube_returns_helpful_error(self, downloader):
