@@ -22,6 +22,7 @@ def entry(vid, duration=600, **extra):
 def config(**overrides):
     return {**daily.DEFAULT_CONFIG,
             "sources": [{"channel": "@StableRonaldo"}, {"search": "stable ronaldo"}],
+            "trending": {"enabled": False},
             **overrides}
 
 
@@ -99,6 +100,25 @@ class DiscoveryTests(unittest.TestCase):
         found = daily.discover(config(sources=[{"channel": "@StableRonaldo"}]), self.history,
                                lister=lambda t, n: lists.get(t, []), log=lambda m: None)
         self.assertEqual([c["id"] for c in found], ["s1"])
+
+    def test_trending_people_go_first(self):
+        lists = {"ytsearch8:Kai Cenat funny moments": [entry("t1"), entry("t2")],
+                 "https://www.youtube.com/@StableRonaldo/videos": [entry("a1")],
+                 "ytsearch15:stable ronaldo": [entry("b1")]}
+        cfg = config(trending={"enabled": True, "max_people": 2})
+        found = daily.discover(cfg, self.history, lister=lambda t, n: lists.get(t, []),
+                               log=lambda m: None,
+                               trend_finder=lambda geo, n, watchlist: ["Kai Cenat"])
+        self.assertEqual([c["id"] for c in found], ["t1", "a1", "b1", "t2"])
+
+    def test_trends_failure_falls_back_to_regular_sources(self):
+        def broken(*args, **kwargs):
+            raise OSError("offline")
+        found = daily.discover(config(trending={"enabled": True},
+                                      sources=[{"search": "stable ronaldo"}]),
+                               self.history, lister=lambda t, n: [entry("b1")],
+                               log=lambda m: None, trend_finder=broken)
+        self.assertEqual([c["id"] for c in found], ["b1"])
 
     def test_failing_source_does_not_stop_others(self):
         def lister(target, limit):

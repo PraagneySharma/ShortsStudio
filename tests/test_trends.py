@@ -1,0 +1,49 @@
+"""Tests for picking trending people out of Google Trends."""
+import json
+import unittest
+from unittest.mock import patch
+
+from shorts_builder.services import trends
+
+RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:ht="https://trends.google.com/trending/rss" version="2.0"><channel>
+<item><title>thunder vs bucks</title><ht:approx_traffic>500+</ht:approx_traffic></item>
+<item><title>kai cenat</title><ht:approx_traffic>200,000+</ht:approx_traffic>
+  <ht:news_item><ht:news_item_title>Kai Cenat responds to drama</ht:news_item_title></ht:news_item></item>
+<item><title>weather tomorrow</title><ht:approx_traffic>100,000+</ht:approx_traffic></item>
+<item><title>donald trump</title><ht:approx_traffic>50,000+</ht:approx_traffic>
+  <ht:news_item><ht:news_item_title>Trump speech with IShowSpeed cameo</ht:news_item_title></ht:news_item></item>
+</channel></rss>"""
+
+
+class TrendsTests(unittest.TestCase):
+    def setUp(self):
+        self.items = trends.fetch_trends(fetch=lambda url: RSS)
+
+    def test_parses_and_sorts_by_traffic(self):
+        self.assertEqual([i["term"] for i in self.items],
+                         ["kai cenat", "weather tomorrow", "donald trump", "thunder vs bucks"])
+        self.assertEqual(self.items[0]["traffic"], 200000)
+        self.assertEqual(self.items[0]["news"], ["Kai Cenat responds to drama"])
+
+    @patch.dict("os.environ", {"OPENROUTER_API_KEY": ""})
+    def test_heuristic_without_ai_skips_non_people(self):
+        self.assertEqual(trends.pick_people(self.items, 4), ["Kai Cenat", "Donald Trump"])
+
+    @patch.dict("os.environ", {"OPENROUTER_API_KEY": ""})
+    def test_watchlist_names_in_the_news_come_first(self):
+        people = trends.pick_people(self.items, 2, watchlist=["IShowSpeed"])
+        self.assertEqual(people, ["IShowSpeed", "Kai Cenat"])
+
+    def test_ai_answer_is_used_when_available(self):
+        def request_fn(request):
+            if request.full_url.endswith("/models"):
+                return json.dumps({"data": [{"id": "x/llama-3.3-70b:free"}]})
+            return json.dumps({"choices": [{"message": {
+                "content": '["Kai Cenat", "Donald Trump"]'}}]})
+        people = trends.pick_people(self.items, 3, key="k", request_fn=request_fn)
+        self.assertEqual(people, ["Kai Cenat", "Donald Trump"])
+
+
+if __name__ == "__main__":
+    unittest.main()

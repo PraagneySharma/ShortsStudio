@@ -50,6 +50,10 @@ DEFAULT_CONFIG = {
     "description_footer": "#shorts",
     "delete_source_clips": True,
     "client_secret_file": "",
+    # People the public is searching for today (Google Trends) go to the front
+    # of the queue. "watchlist" names jump ahead whenever they trend.
+    "trending": {"enabled": True, "geo": "US", "max_people": 3,
+                 "search": "{name} funny moments", "limit": 8, "watchlist": []},
 }
 
 MAX_UPLOAD_ATTEMPTS = 3
@@ -154,14 +158,39 @@ def _source_target(source):
     raise ValueError(f"A source needs 'channel', 'search' or 'playlist': {source}")
 
 
-def discover(config, history, lister=None, log=print):
-    """Candidate videos from every source, interleaved so no source dominates."""
+def trending_sources(config, log=print, finder=None):
+    """Search sources for today's trending people (empty if off or Trends fails)."""
+    settings = {**DEFAULT_CONFIG["trending"], **(config.get("trending") or {})}
+    if not settings.get("enabled"):
+        return []
+    try:
+        if finder is None:
+            from ..services.trends import trending_people as finder
+        people = finder(settings.get("geo", "US"), int(settings.get("max_people", 3)),
+                        watchlist=settings.get("watchlist") or [])
+    except Exception as exc:
+        log(f"Google Trends unavailable ({type(exc).__name__}: {exc}); using regular sources only")
+        return []
+    if people:
+        log("Trending today: " + ", ".join(people))
+    template = settings.get("search") or "{name} funny moments"
+    return [{"search": template.format(name=name), "limit": int(settings.get("limit", 8)),
+             "trending": name} for name in people]
+
+
+def discover(config, history, lister=None, log=print, trend_finder=None):
+    """Candidate videos from every source, interleaved so no source dominates.
+
+    Trending people come first: each round takes one video per trending person
+    before the regular sources.
+    """
     lister = lister or _flat_entries
+    sources = trending_sources(config, log, trend_finder) + list(config["sources"])
     lo = float(config["min_video_minutes"]) * 60
     hi = float(config["max_video_minutes"]) * 60
     retry = float(config["retry_skipped_after_days"])
     per_source = []
-    for source in config["sources"]:
+    for source in sources:
         try:
             target, limit = _source_target(source)
             entries = lister(target, limit)
