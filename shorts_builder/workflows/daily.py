@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -215,7 +216,8 @@ def discover(config, history, lister=None, log=print, trend_finder=None):
             found.append({"id": e["id"], "title": e.get("title") or "Untitled",
                           "channel": e.get("channel") or e.get("uploader") or "",
                           "url": "https://www.youtube.com/watch?v=" + e["id"],
-                          "topic": source.get("topic"), "angle": source.get("angle")})
+                          "topic": source.get("topic"), "angle": source.get("angle"),
+                          "name": source.get("name") or search_name(source.get("search"))})
         log(f"Source {target}: {len(found)} new of {len(entries)} listed")
         per_source.append(found)
     seen, ordered = set(), []
@@ -228,6 +230,44 @@ def discover(config, history, lister=None, log=print, trend_finder=None):
 
 
 # ------------------------------------------------------------------ text
+# Words in a search that describe the clips rather than name the person.
+SEARCH_WORDS = {
+    "funny", "funniest", "moments", "moment", "best", "highlights", "highlight",
+    "compilation", "clips", "clip", "rage", "raging", "crazy", "craziest", "wildest",
+    "wild", "insane", "scariest", "scary", "cringe", "cringiest", "smartest", "clutch",
+    "stream", "streams", "live", "top", "most", "viral", "new", "newest", "latest",
+    "of", "the", "all", "time", "ever", "fails", "reactions", "reaction", "shorts",
+}
+
+
+def search_name(query):
+    """The person or game a search is about: 'kai cenat funny moments' -> 'Kai Cenat'."""
+    words = [w for w in str(query or "").split()
+             if w.lower().strip(".,!?") not in SEARCH_WORDS and not w.isdigit()]
+    if not words:
+        return ""
+    name = " ".join(words)
+    return name if any(c.isupper() for c in name) else name.title()
+
+
+def _squash(text):
+    return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
+
+
+def creator_title(title, name, video_title):
+    """Swap the creator in 'Top 5 <creator> <KIND> Moments' for the searched name.
+
+    Only when that name is in the video title, so a compilation channel's name
+    ("Laugh Lobby") never replaces the streamer the clips are of ("Kai Cenat").
+    """
+    if not name or _squash(name) not in _squash(video_title):
+        return title
+    match = re.fullmatch(r"Top 5 (.+) ([A-Z]+) Moments", (title or "").strip())
+    kind = match.group(2) if match else "FUNNIEST"
+    from ..services.ai_text import make_title
+    return make_title(name, kind)
+
+
 def upload_title(title):
     title = " ".join((title or "").split()) or "Top 5 Moments"
     tagged = f"{title} #shorts"
@@ -309,6 +349,9 @@ class Runner:
                 # Name the Short after what is trending, e.g. "Top 5 GTA 6 RAGE Moments".
                 from ..services.ai_text import make_title
                 project.title = make_title(candidate["topic"], candidate.get("angle"))
+            elif candidate.get("name"):
+                project.title = creator_title(project.title, candidate["name"],
+                                              candidate["title"])
             short = self.workflow.auto_render(project)
         except NoHeatmapError as exc:
             self.history.set(vid, status="skipped", reason=str(exc)[:300])
@@ -472,6 +515,25 @@ def uninstall_task():
 
 
 # ---------------------------------------------------------------------- CLI
+def hide_console_windows():
+    """Run every child process (ffmpeg, ffprobe, yt-dlp) without a window.
+
+    The scheduled task runs under pythonw, which has no console, so Windows
+    would otherwise open a new terminal window for each ffmpeg call.
+    """
+    import subprocess
+    flag = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    original = subprocess.Popen.__init__
+    if not flag or getattr(original, "_hides_window", False):
+        return
+
+    def init(self, *args, **kwargs):
+        kwargs["creationflags"] = (kwargs.get("creationflags") or 0) | flag
+        original(self, *args, **kwargs)
+    init._hides_window = True
+    subprocess.Popen.__init__ = init
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="shorts_builder daily",
                                      description="Daily Top 5 Shorts autopilot.")
@@ -527,6 +589,7 @@ def main(argv=None):
                   f"  {e.get('youtube_url', '')}")
         return 0
 
+    hide_console_windows()
     log, log_path = _file_logger()
     config = load_config()
     if args.no_upload:

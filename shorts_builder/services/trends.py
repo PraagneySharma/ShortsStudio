@@ -64,7 +64,18 @@ def looks_like_person(term):
 
 
 ANGLES = ("FUNNIEST", "CRAZIEST", "RAGE", "WILDEST", "BEST", "SCARIEST", "CRINGIEST",
-          "SADDEST", "SMARTEST", "CLUTCH", "INSANE")
+          "SMARTEST", "CLUTCH", "INSANE")
+
+# Trends about a death, illness or tragedy don't make a fun Top 5, so skip them.
+SAD_NEWS = re.compile(
+    r"\b(die[sd]?|dying|death|dead|passe[sd] away|killed|obituary|funeral|mourn\w*|"
+    r"tragic|tragedy|sad|cancer|diagnos\w*|hospitali[sz]ed|illness|stroke|"
+    r"suicide|overdose|murder\w*|shooting|fatal|accident|injur\w*|rip)\b", re.I)
+
+
+def is_sad(item):
+    """True when the trend or its headlines are about a death, illness or tragedy."""
+    return bool(SAD_NEWS.search(" ".join([item.get("term", "")] + list(item.get("news") or []))))
 DEFAULT_ANGLE = "FUNNIEST"
 
 PROMPT = (
@@ -73,7 +84,8 @@ PROMPT = (
     "from clips already on YouTube: trending PEOPLE (streamers, YouTubers, athletes, "
     "actors, comedians, musicians, politicians, public figures) and trending GAMES, "
     "shows or events that have lots of clip videos (e.g. a new game launch). Skip "
-    "sports scores, weather, products and places. For each, choose the ANGLE that "
+    "sports scores, weather, products and places, and skip anyone trending because "
+    "of a death, illness, accident or other tragedy. For each, choose the ANGLE that "
     "would get the most views, one word from: " + ", ".join(ANGLES) + ". Use the "
     "common name (e.g. 'Kai Cenat', 'GTA 6'). At most {n}, best first. Reply with "
     'only JSON: [{{"name": "...", "angle": "FUNNIEST"}}]')
@@ -91,6 +103,7 @@ def pick_topics(items, max_topics=4, *, key=None, model=None, request_fn=None, w
     """
     from . import ai_text
     topics = []
+    items = [i for i in items if not is_sad(i)]
     key = ai_text.api_key(key)
     if key and items:
         lines = "\n".join(f"- {i['term']} ({i['traffic']}+ searches): "
