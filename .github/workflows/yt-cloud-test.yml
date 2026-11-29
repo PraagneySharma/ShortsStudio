@@ -6,7 +6,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - run: pip install -U yt-dlp && sudo apt-get install -y ffmpeg >/dev/null
+      - run: pip install -U yt-dlp && (which ffmpeg || (sudo apt-get update -q >/dev/null && sudo apt-get install -y ffmpeg >/dev/null))
       - name: search
         run: yt-dlp --flat-playlist --print "%(id)s %(title)s" "ytsearch3:kai cenat funniest moments"
       - name: download
