@@ -41,7 +41,7 @@ scheduled task.
 | Key | Meaning |
 |---|---|
 | `videos_per_day` | Shorts to make per run (default 10) |
-| `sources` | List of `{"channel": "@Name", "recent": 30}`, `{"search": "text", "limit": 15}` or `{"playlist": "url"}`. Sources take turns, so one channel can't fill the whole day. |
+| `sources` | List of `{"channel": "@Name", "recent": 30}`, `{"search": "text", "limit": 15}` (add `"newest": true` for newest uploads first) or `{"playlist": "url"}`. Sources take turns, so one channel can't fill the whole day. |
 | `min_video_minutes`, `max_video_minutes` | Source video length range; Shorts and very long streams are skipped |
 | `retry_skipped_after_days` | Videos skipped for having no "most replayed" data are tried again after this many days |
 | `upload` | `false` renders only and keeps the Shorts queued |

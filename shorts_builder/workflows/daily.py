@@ -143,7 +143,8 @@ def _source_target(source):
         return channel, int(source.get("recent", 30))
     if source.get("search"):
         limit = max(1, min(50, int(source.get("limit", 15))))
-        return f"ytsearch{limit}:{source['search']}", limit
+        kind = "ytsearchdate" if source.get("newest") else "ytsearch"  # newest first
+        return f"{kind}{limit}:{source['search']}", limit
     if source.get("playlist"):
         return source["playlist"], int(source.get("recent", 50))
     raise ValueError(f"A source needs 'channel', 'search' or 'playlist': {source}")
