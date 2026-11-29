@@ -1,7 +1,8 @@
-"""Who the public is searching for right now, from Google Trends.
+"""Who and what the public is searching for right now, from Google Trends.
 
-`trending_people()` returns names of people (streamers, YouTubers, actors,
-politicians, artists...) who are trending today. The daily autopilot turns
+`trending_topics()` returns people (streamers, YouTubers, actors, politicians,
+artists...) and games/events (e.g. GTA 6) trending today, each with an angle
+(FUNNIEST, RAGE, CRAZIEST...). The daily autopilot turns
 each into a search for clips of that person, so the channel rides whatever
 the internet is talking about.
 """
@@ -62,26 +63,41 @@ def looks_like_person(term):
     return not any(w.lower().strip(".") in NOT_PEOPLE for w in words)
 
 
+ANGLES = ("FUNNIEST", "CRAZIEST", "RAGE", "WILDEST", "BEST", "SCARIEST", "CRINGIEST",
+          "SADDEST", "SMARTEST", "CLUTCH", "INSANE")
+DEFAULT_ANGLE = "FUNNIEST"
+
 PROMPT = (
-    "These are today's Google Trends searches with related headlines. Return a JSON "
-    "array of the trending PEOPLE whose clips would make popular YouTube Shorts: "
-    "streamers, YouTubers, influencers, athletes, actors, comedians, musicians, "
-    "politicians and other public figures. Use each person's common full name. "
-    "Skip teams, games, products, places and events. At most {n} names, most "
-    "searched first. Reply with only the JSON array.")
+    "These are today's Google Trends searches with related headlines. Pick what "
+    "would make the most-viewed 'Top 5 <name> <ANGLE> Moments' YouTube Short built "
+    "from clips already on YouTube: trending PEOPLE (streamers, YouTubers, athletes, "
+    "actors, comedians, musicians, politicians, public figures) and trending GAMES, "
+    "shows or events that have lots of clip videos (e.g. a new game launch). Skip "
+    "sports scores, weather, products and places. For each, choose the ANGLE that "
+    "would get the most views, one word from: " + ", ".join(ANGLES) + ". Use the "
+    "common name (e.g. 'Kai Cenat', 'GTA 6'). At most {n}, best first. Reply with "
+    'only JSON: [{{"name": "...", "angle": "FUNNIEST"}}]')
 
 
-def pick_people(items, max_people=4, *, key=None, model=None, request_fn=None, watchlist=()):
-    """Names of trending people, best first. Watchlist names that trend come first."""
+def _angle(value):
+    value = re.sub(r"[^A-Za-z]", "", str(value or "")).upper()
+    return value if value in ANGLES else DEFAULT_ANGLE
+
+
+def pick_topics(items, max_topics=4, *, key=None, model=None, request_fn=None, watchlist=()):
+    """[{name, angle}] of trending people/games/events, best first.
+
+    Watchlist names that are in today's trends or headlines come first.
+    """
     from . import ai_text
-    names = []
+    topics = []
     key = ai_text.api_key(key)
     if key and items:
         lines = "\n".join(f"- {i['term']} ({i['traffic']}+ searches): "
                           + " | ".join(i["news"][:2]) for i in items[:25])
         payload = {"temperature": 0.2, "max_tokens": 2000,
                    "reasoning": {"effort": "low", "exclude": True},
-                   "messages": [{"role": "system", "content": PROMPT.format(n=max_people)},
+                   "messages": [{"role": "system", "content": PROMPT.format(n=max_topics)},
                                 {"role": "user", "content": lines}]}
         candidates = [model] if model else []
         candidates += [m for m in ai_text.free_models(request_fn)[:3] if m not in candidates]
@@ -91,23 +107,34 @@ def pick_people(items, max_people=4, *, key=None, model=None, request_fn=None, w
                 content = answer["choices"][0]["message"].get("content") or ""
                 match = re.search(r"\[.*\]", content, re.S)
                 parsed = json.loads(match.group(0)) if match else []
-                names = [str(n).strip() for n in parsed if str(n).strip()]
-                if names:
+                for entry in parsed:
+                    if isinstance(entry, dict) and str(entry.get("name", "")).strip():
+                        topics.append({"name": str(entry["name"]).strip(),
+                                       "angle": _angle(entry.get("angle"))})
+                    elif isinstance(entry, str) and entry.strip():
+                        topics.append({"name": entry.strip(), "angle": DEFAULT_ANGLE})
+                if topics:
                     break
             except Exception:
                 continue
-    if not names:
-        names = [i["term"].title() for i in items if looks_like_person(i["term"])]
-    lowered = {i["term"].lower() for i in items} | {n.lower() for n in names}
-    hot_watch = [w for w in watchlist if w.lower() in lowered
-                 or any(w.lower() in " ".join(i["news"]).lower() for i in items)]
-    ordered = []
-    for name in list(hot_watch) + names:
-        if name.lower() not in {o.lower() for o in ordered}:
-            ordered.append(name)
-    return ordered[:max_people]
+    if not topics:
+        topics = [{"name": i["term"].title(), "angle": DEFAULT_ANGLE}
+                  for i in items if looks_like_person(i["term"])]
+    text = " ".join([i["term"] for i in items] + [n for i in items for n in i["news"]]).lower()
+    hot_watch = [{"name": w, "angle": DEFAULT_ANGLE} for w in watchlist if w.lower() in text]
+    ordered, seen = [], set()
+    for topic in hot_watch + topics:
+        if topic["name"].lower() not in seen:
+            seen.add(topic["name"].lower())
+            ordered.append(topic)
+    return ordered[:max_topics]
 
 
-def trending_people(geo="US", max_people=4, **kwargs):
+def pick_people(items, max_people=4, **kwargs):
+    """Names only (kept for callers that don't need the angle)."""
+    return [t["name"] for t in pick_topics(items, max_people, **kwargs)]
+
+
+def trending_topics(geo="US", max_topics=4, **kwargs):
     fetch = kwargs.pop("fetch", None)
-    return pick_people(fetch_trends(geo, fetch=fetch), max_people, **kwargs)
+    return pick_topics(fetch_trends(geo, fetch=fetch), max_topics, **kwargs)

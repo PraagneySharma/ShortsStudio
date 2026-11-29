@@ -39,10 +39,11 @@ class TrendsTests(unittest.TestCase):
         def request_fn(request):
             if request.full_url.endswith("/models"):
                 return json.dumps({"data": [{"id": "x/llama-3.3-70b:free"}]})
-            return json.dumps({"choices": [{"message": {
-                "content": '["Kai Cenat", "Donald Trump"]'}}]})
-        people = trends.pick_people(self.items, 3, key="k", request_fn=request_fn)
-        self.assertEqual(people, ["Kai Cenat", "Donald Trump"])
+            return json.dumps({"choices": [{"message": {"content":
+                '[{"name": "GTA 6", "angle": "rage"}, {"name": "Kai Cenat", "angle": "nope"}]'}}]})
+        topics = trends.pick_topics(self.items, 3, key="k", request_fn=request_fn)
+        self.assertEqual(topics, [{"name": "GTA 6", "angle": "RAGE"},
+                                  {"name": "Kai Cenat", "angle": "FUNNIEST"}])
 
 
 if __name__ == "__main__":

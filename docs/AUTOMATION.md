@@ -49,7 +49,7 @@ scheduled task.
 | `publish_interval_minutes` | `0` posts right away. `90` uploads each Short as scheduled, going public 90, 180, 270... minutes after the run, so the day's posts are spread out |
 | `tags`, `description_footer` | Added to every upload |
 | `delete_source_clips` | Delete the downloaded sections after a Short renders |
-| `trending` | Each run reads Google Trends (`geo`, default US), picks up to `max_people` trending people (with `OPENROUTER_API_KEY` an AI picks the people; otherwise a simple name check) and searches YouTube for `search` (default `{name} funny moments`). These go to the front of the queue. Names in `watchlist` jump ahead whenever they trend. Set `"enabled": false` to turn it off. |
+| `trending` | Each run reads Google Trends (`geo`, default US) and picks up to `max_topics` trending people, games or events (e.g. Kai Cenat, GTA 6), each with the angle most likely to get views (FUNNIEST, RAGE, CRAZIEST...). With `OPENROUTER_API_KEY` an AI picks them; otherwise a simple name check finds people. It searches YouTube for `search` (default `{name} {angle} moments`), puts those first in the queue and titles the Short "Top 5 <name> <ANGLE> Moments". Names in `watchlist` jump ahead whenever they trend. `"enabled": false` turns it off. |
 | `client_secret_file` | Another path to the OAuth client JSON |
 
 For AI hook captions in the scheduled run, set the key for your Windows user
