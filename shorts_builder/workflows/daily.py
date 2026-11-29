@@ -1,0 +1,506 @@
+"""Daily autopilot: find new videos, make Top 5 Shorts and upload them.
+
+    py -3.13 -m shorts_builder daily init        # write automation.json to edit
+    py -3.13 -m shorts_builder daily auth        # sign in to YouTube once
+    py -3.13 -m shorts_builder daily run         # one day's batch (what the task runs)
+    py -3.13 -m shorts_builder daily install     # Windows scheduled task, daily
+    py -3.13 -m shorts_builder daily status      # what was made and uploaded
+
+Every video ever tried is remembered in `.private/automation_history.json`,
+so the same source is never turned into a second Short. Rendered Shorts that
+could not be uploaded (for example YouTube's daily quota ran out) stay queued
+and are uploaded first on the next run.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import traceback
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from ..config import DATA_ROOT
+from ..services import publishing
+
+PRIVATE = DATA_ROOT / ".private"
+CONFIG_FILE = DATA_ROOT / "automation.json"
+HISTORY_FILE = PRIVATE / "automation_history.json"
+LOCK_FILE = PRIVATE / "daily.lock"
+LOG_DIRECTORY = PRIVATE / "logs"
+TASK_NAME = "Shorts Studio Daily"
+
+DEFAULT_CONFIG = {
+    "videos_per_day": 10,
+    "sources": [
+        {"channel": "https://www.youtube.com/@StableRonaldo", "recent": 30},
+        {"search": "StableRonaldo funny moments", "limit": 15},
+    ],
+    "min_video_minutes": 4,
+    "max_video_minutes": 240,
+    "retry_skipped_after_days": 7,
+    "upload": True,
+    "privacy": "public",
+    "made_for_kids": False,
+    "publish_interval_minutes": 0,
+    "tags": ["shorts", "top5", "funny"],
+    "description_footer": "#shorts",
+    "delete_source_clips": True,
+    "client_secret_file": "",
+}
+
+MAX_UPLOAD_ATTEMPTS = 3
+
+
+# ------------------------------------------------------------------ storage
+def load_config(path=CONFIG_FILE):
+    path = Path(path)
+    if not path.is_file():
+        return dict(DEFAULT_CONFIG)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {**DEFAULT_CONFIG, **data}
+
+
+def write_default_config(path=CONFIG_FILE):
+    path = Path(path)
+    if path.exists():
+        return False
+    path.write_text(json.dumps(DEFAULT_CONFIG, indent=2) + "\n", encoding="utf-8")
+    return True
+
+
+class History:
+    """Every source video the autopilot has tried, keyed by YouTube id."""
+
+    def __init__(self, path=HISTORY_FILE):
+        self.path = Path(path)
+        self.videos = {}
+        if self.path.is_file():
+            self.videos = json.loads(self.path.read_text(encoding="utf-8")).get("videos", {})
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.path.with_suffix(".tmp")
+        temp.write_text(json.dumps({"videos": self.videos}, indent=2), encoding="utf-8")
+        os.replace(temp, self.path)
+
+    def set(self, video_id, **fields):
+        entry = self.videos.setdefault(video_id, {})
+        entry.update(fields, updated=datetime.now().isoformat(timespec="seconds"))
+        self.save()
+        return entry
+
+    def usable(self, video_id, retry_days):
+        """True when this video has never been tried, or only skipped long ago."""
+        entry = self.videos.get(video_id)
+        if not entry:
+            return True
+        if entry.get("status") != "skipped":
+            return False
+        try:
+            when = datetime.fromisoformat(entry["updated"])
+        except (KeyError, ValueError):
+            return True
+        return datetime.now() - when > timedelta(days=retry_days)
+
+    def pending_uploads(self):
+        return [(vid, e) for vid, e in self.videos.items()
+                if e.get("status") == "rendered" and e.get("short") and Path(e["short"]).is_file()
+                and int(e.get("upload_attempts", 0)) < MAX_UPLOAD_ATTEMPTS]
+
+    def uploaded_on(self, day):
+        return [e for e in self.videos.values()
+                if e.get("status") == "uploaded" and str(e.get("uploaded_at", "")).startswith(day)]
+
+
+# ---------------------------------------------------------------- discovery
+def _flat_entries(target, limit):
+    import yt_dlp
+    from ..services.discovery import _js_runtime_options
+    options = {"extract_flat": "in_playlist", "skip_download": True, "quiet": True,
+               "no_warnings": True, "socket_timeout": 20, "ignoreerrors": True,
+               "playlistend": limit, **_js_runtime_options()}
+    with yt_dlp.YoutubeDL(options) as dl:
+        info = dl.extract_info(target, download=False) or {}
+    owner = info.get("channel") or info.get("uploader")
+    entries = [e for e in info.get("entries") or [] if e and e.get("id")]
+    for e in entries:
+        if owner and not (e.get("channel") or e.get("uploader")):
+            e["channel"] = owner
+    return entries
+
+
+def _source_target(source):
+    if source.get("channel"):
+        channel = source["channel"].rstrip("/")
+        if not channel.startswith("http"):
+            channel = "https://www.youtube.com/" + channel.lstrip("/")
+        if not channel.endswith(("/videos", "/streams")):
+            channel += "/videos"
+        return channel, int(source.get("recent", 30))
+    if source.get("search"):
+        limit = max(1, min(50, int(source.get("limit", 15))))
+        kind = "ytsearchdate" if source.get("newest") else "ytsearch"  # newest first
+        return f"{kind}{limit}:{source['search']}", limit
+    if source.get("playlist"):
+        return source["playlist"], int(source.get("recent", 50))
+    raise ValueError(f"A source needs 'channel', 'search' or 'playlist': {source}")
+
+
+def discover(config, history, lister=None, log=print):
+    """Candidate videos from every source, interleaved so no source dominates."""
+    lister = lister or _flat_entries
+    lo = float(config["min_video_minutes"]) * 60
+    hi = float(config["max_video_minutes"]) * 60
+    retry = float(config["retry_skipped_after_days"])
+    per_source = []
+    for source in config["sources"]:
+        try:
+            target, limit = _source_target(source)
+            entries = lister(target, limit)
+            if not entries and source.get("channel") and target.endswith("/videos"):
+                # Streamers often have only a Live tab (no uploaded videos).
+                target = target[:-len("/videos")] + "/streams"
+                entries = lister(target, limit)
+        except Exception as exc:
+            log(f"Source {source} failed: {type(exc).__name__}: {exc}")
+            continue
+        found = []
+        for e in entries:
+            duration = e.get("duration")
+            if duration is not None and not lo <= float(duration) <= hi:
+                continue
+            if e.get("live_status") in ("is_live", "is_upcoming"):
+                continue
+            if not history.usable(e["id"], retry):
+                continue
+            found.append({"id": e["id"], "title": e.get("title") or "Untitled",
+                          "channel": e.get("channel") or e.get("uploader") or "",
+                          "url": "https://www.youtube.com/watch?v=" + e["id"]})
+        log(f"Source {target}: {len(found)} new of {len(entries)} listed")
+        per_source.append(found)
+    seen, ordered = set(), []
+    for row in range(max((len(s) for s in per_source), default=0)):
+        for found in per_source:
+            if row < len(found) and found[row]["id"] not in seen:
+                seen.add(found[row]["id"])
+                ordered.append(found[row])
+    return ordered
+
+
+# ------------------------------------------------------------------ text
+def upload_title(title):
+    title = " ".join((title or "").split()) or "Top 5 Moments"
+    tagged = f"{title} #shorts"
+    return tagged if len(tagged) <= 100 else title[:100]
+
+
+def upload_description(project, config):
+    lines = []
+    ranked = sorted(project.selected, key=lambda m: m.rank)
+    for moment in ranked:
+        if moment.caption:
+            lines.append(f"#{moment.rank} {moment.caption}")
+    channel = getattr(project, "channel", "") or ""
+    credit = f"Clips from \"{project.video_title}\""
+    if channel:
+        credit += f" by {channel}"
+    lines += ["", credit + f": {project.url}", "", config.get("description_footer") or ""]
+    return "\n".join(lines).strip()
+
+
+# ------------------------------------------------------------------ the run
+class Runner:
+    def __init__(self, config=None, history=None, workflow=None, log=print,
+                 uploader=publishing.upload_video, now=None):
+        from .pipeline import StudioWorkflow
+        self.config = config or load_config()
+        self.history = history or History()
+        self.workflow = workflow or StudioWorkflow(DATA_ROOT)
+        self.log = log
+        self.uploader = uploader
+        self.now = now or (lambda: datetime.now(timezone.utc))
+        self.upload_blocked = None
+        self.uploads_this_run = 0
+
+    def _client_file(self):
+        configured = self.config.get("client_secret_file")
+        return Path(configured) if configured else publishing.DEFAULT_CLIENT_FILE
+
+    def upload(self, video_id, entry):
+        """Upload one rendered Short. Returns True on success."""
+        if self.upload_blocked or not self.config.get("upload", True):
+            return False
+        interval = float(self.config.get("publish_interval_minutes") or 0)
+        publish_at = None
+        if interval > 0:
+            publish_at = self.now() + timedelta(minutes=interval * (self.uploads_this_run + 1))
+        try:
+            url = self.uploader(entry["short"], entry["upload_title"], entry["description"],
+                                self._client_file(), privacy=self.config["privacy"],
+                                made_for_kids=self.config["made_for_kids"],
+                                tags=self.config.get("tags"), publish_at=publish_at,
+                                interactive=False, progress=None)
+        except (publishing.UploadLimitReached, publishing.AuthorizationRequired) as exc:
+            self.upload_blocked = str(exc)
+            self.log(f"Uploads paused for this run: {exc}")
+            return False
+        except Exception as exc:
+            attempts = int(entry.get("upload_attempts", 0)) + 1
+            self.history.set(video_id, upload_attempts=attempts,
+                             last_error=f"{type(exc).__name__}: {exc}"[:500])
+            self.log(f"Upload of {video_id} failed (attempt {attempts}): {exc}")
+            return False
+        self.uploads_this_run += 1
+        self.history.set(video_id, status="uploaded", youtube_url=url,
+                         uploaded_at=datetime.now().isoformat(timespec="seconds"))
+        self.log(f"Uploaded {entry['upload_title']!r}: {url}")
+        return True
+
+    def make_short(self, candidate):
+        """Prepare, render and record one Short. Returns the history entry or None."""
+        from ..services.heatmap import NoHeatmapError
+        vid = candidate["id"]
+        self.log(f"Working on {candidate['title']!r} ({candidate['url']})")
+        self.history.set(vid, status="working", title=candidate["title"],
+                         channel=candidate["channel"], url=candidate["url"])
+        try:
+            project = self.workflow.auto_prepare(candidate["url"])
+            short = self.workflow.auto_render(project)
+        except NoHeatmapError as exc:
+            self.history.set(vid, status="skipped", reason=str(exc)[:300])
+            self.log(f"Skipped: {exc}")
+            return None
+        except Exception as exc:
+            self.history.set(vid, status="failed",
+                             reason=f"{type(exc).__name__}: {exc}"[:500])
+            self.log(f"Failed: {type(exc).__name__}: {exc}")
+            self.log(traceback.format_exc())
+            return None
+        if self.config.get("delete_source_clips", True):
+            for moment in project.candidates:
+                try:
+                    if moment.file and Path(moment.file).is_file():
+                        Path(moment.file).unlink()
+                except OSError:
+                    pass
+        entry = self.history.set(
+            vid, status="rendered", short=str(short),
+            short_title=project.title,
+            upload_title=upload_title(project.title),
+            description=upload_description(project, self.config),
+            rendered_at=datetime.now().isoformat(timespec="seconds"))
+        self.log(f"Rendered {short}")
+        return entry
+
+    def run(self, count=None, dry_run=False):
+        count = int(count or self.config["videos_per_day"])
+        summary = {"uploaded": [], "rendered": [], "skipped": 0, "failed": 0}
+
+        pending = self.history.pending_uploads()
+        if pending:
+            self.log(f"{len(pending)} Short(s) from earlier runs are waiting to upload")
+        for vid, entry in pending:
+            if dry_run:
+                break
+            if self.upload(vid, entry):
+                summary["uploaded"].append(vid)
+
+        candidates = discover(self.config, self.history, log=self.log)
+        self.log(f"{len(candidates)} candidate video(s) found")
+        if dry_run:
+            for c in candidates[:count]:
+                self.log(f"  would try: {c['title']} [{c['channel']}] {c['url']}")
+            return summary
+
+        made = 0
+        for candidate in candidates:
+            if made >= count:
+                break
+            # Don't build an endless backlog if YouTube keeps refusing uploads.
+            if self.upload_blocked and len(self.history.pending_uploads()) >= count:
+                self.log("Upload queue is full; stopping until uploads work again.")
+                break
+            entry = self.make_short(candidate)
+            if entry is None:
+                status = self.history.videos[candidate["id"]]["status"]
+                summary["skipped" if status == "skipped" else "failed"] += 1
+                continue
+            made += 1
+            summary["rendered"].append(candidate["id"])
+            if self.upload(candidate["id"], entry):
+                summary["uploaded"].append(candidate["id"])
+        if made < count:
+            self.log(f"Only {made} of {count} Shorts could be made; add more sources "
+                     "in automation.json for a fuller day.")
+        self.log(f"Done: {len(summary['rendered'])} rendered, {len(summary['uploaded'])} "
+                 f"uploaded, {summary['skipped']} skipped, {summary['failed']} failed")
+        return summary
+
+
+# --------------------------------------------------------------- single run
+class _Lock:
+    def __init__(self, path=LOCK_FILE, stale_hours=12):
+        self.path, self.stale = Path(path), stale_hours * 3600
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.exists() and time.time() - self.path.stat().st_mtime < self.stale:
+            raise RuntimeError("Another daily run is still going (remove "
+                               f"{self.path} if it crashed).")
+        self.path.write_text(str(os.getpid()), encoding="utf-8")
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+
+def _file_logger():
+    LOG_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    path = LOG_DIRECTORY / f"daily_{datetime.now():%Y%m%d}.log"
+
+    def log(message):
+        line = f"[{datetime.now():%H:%M:%S}] {message}"
+        if sys.stdout:  # pythonw (the scheduled task) has no console
+            print(line, flush=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    return log, path
+
+
+# ------------------------------------------------------- Windows scheduling
+def task_xml(command, arguments, workdir, at="10:00"):
+    hour, minute = (int(x) for x in at.split(":"))
+    start = datetime.now().replace(hour=hour, minute=minute, second=0, microsecond=0)
+    from xml.sax.saxutils import escape
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Makes and uploads the day's Top 5 Shorts.</Description></RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>{start:%Y-%m-%dT%H:%M:%S}</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
+    <WakeToRun>true</WakeToRun>
+    <ExecutionTimeLimit>PT8H</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{escape(str(command))}</Command>
+      <Arguments>{escape(arguments)}</Arguments>
+      <WorkingDirectory>{escape(str(workdir))}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def install_task(at="10:00"):
+    if os.name != "nt":
+        raise RuntimeError("The scheduled task can only be installed on Windows.")
+    project = Path(__file__).resolve().parents[2]
+    python = Path(sys.executable)
+    pythonw = python.with_name("pythonw.exe")
+    xml = task_xml(pythonw if pythonw.is_file() else python,
+                   "-m shorts_builder daily run", project, at)
+    PRIVATE.mkdir(parents=True, exist_ok=True)
+    xml_file = PRIVATE / "daily_task.xml"
+    xml_file.write_text(xml, encoding="utf-16")
+    subprocess.run(["schtasks", "/Create", "/F", "/TN", TASK_NAME, "/XML", str(xml_file)],
+                   check=True)
+    return TASK_NAME
+
+
+def uninstall_task():
+    subprocess.run(["schtasks", "/Delete", "/F", "/TN", TASK_NAME], check=True)
+
+
+# ---------------------------------------------------------------------- CLI
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="shorts_builder daily",
+                                     description="Daily Top 5 Shorts autopilot.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("init", help="write automation.json with default settings")
+    auth = sub.add_parser("auth", help="sign in to YouTube and save the token")
+    auth.add_argument("--client", help="Google OAuth Desktop client JSON")
+    run = sub.add_parser("run", help="make (and upload) today's Shorts")
+    run.add_argument("--count", type=int, help="override videos_per_day")
+    run.add_argument("--dry-run", action="store_true", help="only list what would be tried")
+    run.add_argument("--no-upload", action="store_true", help="render but keep them queued")
+    install = sub.add_parser("install", help="create the Windows daily scheduled task")
+    install.add_argument("--time", default="10:00", help="local time, HH:MM (default 10:00)")
+    sub.add_parser("uninstall", help="remove the scheduled task")
+    sub.add_parser("status", help="show recent results")
+    sub.add_parser("whoami", help="show which YouTube channel uploads go to")
+    args = parser.parse_args(argv)
+
+    if args.command == "init":
+        created = write_default_config()
+        print(("Wrote " if created else "Already exists: ") + str(CONFIG_FILE))
+        return 0
+    if args.command == "auth":
+        config = load_config()
+        client = args.client or config.get("client_secret_file") or publishing.DEFAULT_CLIENT_FILE
+        credentials = publishing.get_credentials(client, interactive=True)
+        print(f"Signed in. Token saved to {publishing.TOKEN_FILE}")
+        title = publishing.channel_title(credentials)
+        print(f"Uploads will go to the YouTube channel: {title}" if title else
+              "Could not read the channel name; check YouTube Studio after the first upload.")
+        return 0
+    if args.command == "install":
+        name = install_task(args.time)
+        print(f"Scheduled task '{name}' runs every day at {args.time}.")
+        return 0
+    if args.command == "uninstall":
+        uninstall_task()
+        print("Scheduled task removed.")
+        return 0
+    if args.command == "whoami":
+        credentials = publishing.get_credentials(interactive=False)
+        print(publishing.channel_title(credentials) or "Unknown (sign in again with `daily auth`)")
+        return 0
+    if args.command == "status":
+        history = History()
+        counts = {}
+        for entry in history.videos.values():
+            counts[entry.get("status")] = counts.get(entry.get("status"), 0) + 1
+        print("Totals:", ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "nothing yet")
+        recent = sorted(history.videos.items(), key=lambda kv: kv[1].get("updated", ""))[-15:]
+        for vid, e in recent:
+            print(f"{e.get('updated', '')}  {e.get('status', ''):<16} {e.get('title', vid)[:60]}"
+                  f"  {e.get('youtube_url', '')}")
+        return 0
+
+    log, log_path = _file_logger()
+    config = load_config()
+    if args.no_upload:
+        config["upload"] = False
+    try:
+        with _Lock():
+            log(f"Daily run started (log: {log_path})")
+            Runner(config, log=log).run(count=args.count, dry_run=args.dry_run)
+    except Exception as exc:
+        log(f"Daily run stopped: {type(exc).__name__}: {exc}")
+        log(traceback.format_exc())
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

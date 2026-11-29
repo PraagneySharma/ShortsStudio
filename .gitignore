@@ -96,3 +96,6 @@ models/
 # Alternate build outputs
 build_new/
 dist_new/
+
+# Daily autopilot settings (per computer)
+automation.json
