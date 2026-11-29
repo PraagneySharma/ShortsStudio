@@ -219,6 +219,33 @@ class RunnerTests(unittest.TestCase):
 
 
 class TextAndTaskTests(unittest.TestCase):
+    def test_creator_comes_from_the_search_not_the_clip_channel(self):
+        self.assertEqual(daily.search_name("kai cenat funny moments"), "Kai Cenat")
+        self.assertEqual(daily.search_name("StableRonaldo funniest moments 2025"), "StableRonaldo")
+        title = daily.creator_title("Top 5 Laugh Lobby WILDEST Moments", "Kai Cenat",
+                                    "Kai Cenat FUNNY Moments | 1 Hour Compilation")
+        self.assertEqual(title, "Top 5 Kai Cenat WILDEST Moments")
+        # The searched name isn't in this video's title, so keep the model's choice.
+        self.assertEqual(daily.creator_title("Top 5 Sketch FUNNIEST Moments", "Kai Cenat",
+                                             "Sketch best of 2025"),
+                         "Top 5 Sketch FUNNIEST Moments")
+
+    def test_search_candidates_are_titled_after_the_searched_person(self):
+        runner = daily.Runner(config(), daily.History(Path(tempfile.mkdtemp()) / "h.json"),
+                              FakeWorkflow(tempfile.mkdtemp()), log=lambda m: None,
+                              uploader=FakeUploader())
+        runner.make_short({"id": "k1", "title": "Stableronaldo FUNNY Moments Compilation",
+                           "channel": "Laugh Lobby", "url": "https://www.youtube.com/watch?v=k1",
+                           "name": "StableRonaldo"})
+        self.assertEqual(runner.history.videos["k1"]["upload_title"],
+                         "Top 5 StableRonaldo FUNNIEST Moments #shorts")
+
+    def test_hiding_console_windows_is_safe_to_call(self):
+        import subprocess
+        daily.hide_console_windows()
+        daily.hide_console_windows()
+        self.assertEqual(subprocess.run(["true"]).returncode, 0)
+
     def test_upload_title_fits_youtube_limit(self):
         self.assertEqual(daily.upload_title("  Top 5   Funny "), "Top 5 Funny #shorts")
         self.assertEqual(len(daily.upload_title("x" * 120)), 100)

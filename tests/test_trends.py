@@ -45,6 +45,16 @@ class TrendsTests(unittest.TestCase):
         self.assertEqual(topics, [{"name": "GTA 6", "angle": "RAGE"},
                                   {"name": "Kai Cenat", "angle": "FUNNIEST"}])
 
+    @patch.dict("os.environ", {"OPENROUTER_API_KEY": ""})
+    def test_sad_news_is_skipped(self):
+        items = self.items + [{"term": "dylan dreyer", "traffic": 900000,
+                               "news": ["SAD UPDATE: Dylan Dreyer's painful moment"]},
+                              {"term": "steph curry", "traffic": 10,
+                               "news": ["Curry hits game-winning shot"]}]
+        self.assertEqual(trends.pick_people(items, 5),
+                         ["Kai Cenat", "Donald Trump", "Steph Curry"])
+        self.assertNotIn("SADDEST", trends.ANGLES)
+
 
 if __name__ == "__main__":
     unittest.main()
