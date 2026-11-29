@@ -1,6 +1,9 @@
-"""Hook title and per-clip captions written by a text model on OpenRouter.
+"""Short title and per-clip hook captions written by a text model on OpenRouter.
 
-Sends only the video title and the five short transcripts (text, no video,
+The title is always "Top 5 <creator> <KIND> Moments"; the model only picks
+the creator's name (checked against the video title and channel) and the
+one-word kind. Hook lines go on the clips. Sends only the video title, the
+channel name and the five short transcripts (text, no video,
 no file paths). Without a key, simple local captions are used so the user
 can still edit them before rendering.
 """
@@ -17,26 +20,38 @@ MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
 # Tried in order among the free models currently listed; any :free model works.
 PREFERRED_FREE = ("llama-3.3-70b", "deepseek", "qwen3", "gemini", "gemma", "gpt-oss",
                   "mistral-small", "llama")
-TITLE_MAX_WORDS = 7
 CAPTION_MAX_CHARS = 30
+KIND_MAX_CHARS = 14
+DEFAULT_KIND = "FUNNIEST"
 
 SYSTEM = (
     "You write on-screen text for YouTube Shorts ranking compilations. "
-    "You get a video's title and five clips ranked by how often viewers "
-    "replayed them (rank 1 = most replayed), each with its transcript.\n"
-    "1. title: the hook shown at the very top, which works as the thumbnail. "
-    f"At most {TITLE_MAX_WORDS} words. Frame it around stakes, absolutes or "
-    "secrets (e.g. 'He NEVER Should Have Said This', 'The SECRET Nobody "
-    "Noticed', 'This Cost Him EVERYTHING'). Put the one or two most "
-    "important words in ALL CAPS; the rest in Title Case.\n"
-    f"2. captions: one per clip, at most {CAPTION_MAX_CHARS} characters, shown "
-    "next to its rank number for the whole video. Each must create curiosity "
-    "or spark debate about that specific clip without spoiling the punchline "
-    "(e.g. 'Was He Wrong Here?', 'Nobody Expected This Answer').\n"
+    "You get a video's title, its channel name and five clips ranked by how "
+    "often viewers replayed them (rank 1 = most replayed), each with its "
+    "transcript. The Short's title is always 'Top 5 <creator> <kind> Moments'.\n"
+    "1. creator: the name of the person or channel the clips are about, "
+    "exactly as written in the video title or the channel name (a clip or fan "
+    "channel is not the creator when the title names someone else).\n"
+    "2. kind: one word that fits these clips, e.g. FUNNIEST, CRAZIEST, WILDEST, "
+    "SCARIEST, SMARTEST, CRINGIEST. Use FUNNIEST when unsure.\n"
+    f"3. captions: one per clip, at most {CAPTION_MAX_CHARS} characters, shown "
+    "next to its rank number. Each is a hook about that specific clip that "
+    "creates curiosity without spoiling the punchline. Frame them around stakes, "
+    "absolutes or secrets, with the one most important word in ALL CAPS and the "
+    "rest in Title Case (e.g. 'He NEVER Saw This Coming', 'Was He WRONG Here?', "
+    "'Nobody Expected THIS'). Make rank 1 the strongest.\n"
     "Base everything on what is actually said. No emojis, hashtags, quotes, "
     "slurs or made-up facts. Reply with JSON only: "
-    '{"title": "...", "captions": ["rank 1", "rank 2", "rank 3", "rank 4", "rank 5"]}'
+    '{"creator": "...", "kind": "FUNNIEST", '
+    '"captions": ["rank 1", "rank 2", "rank 3", "rank 4", "rank 5"]}'
 )
+
+
+def make_title(creator, kind=DEFAULT_KIND):
+    """'Top 5 <creator> <KIND> Moments'; the ALL CAPS word is drawn in yellow."""
+    creator = re.sub(r"\s+", " ", str(creator or "")).strip()
+    kind = (kind or DEFAULT_KIND).upper()
+    return f"Top 5 {creator} {kind} Moments" if creator else f"Top 5 {kind} Moments"
 
 
 def api_key(explicit=None):
@@ -88,37 +103,68 @@ def _clean(text, limit):
     return text
 
 
-def _parse(content, count):
+def _squash(text):
+    return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
+
+
+def _creator(answer, video_title, channel):
+    """The model's creator name, only when it really is in the title or channel name."""
+    name = _clean(answer, 40)
+    if name and _squash(name) and (_squash(name) in _squash(video_title)
+                                   or _squash(name) in _squash(channel)):
+        return name
+    return fallback_creator(video_title, channel)
+
+
+def _kind(answer):
+    word = re.sub(r"[^A-Za-z ]", "", str(answer or "")).strip().upper()
+    if not word or len(word) > KIND_MAX_CHARS or len(word.split()) > 2:
+        return DEFAULT_KIND
+    return word
+
+
+def _parse(content, count, video_title="", channel=""):
     text = str(content).strip()
     match = re.search(r"\{.*\}", text, re.DOTALL)
     data = json.loads(match.group(0) if match else text)
-    title = " ".join(_clean(data.get("title"), 80).split()[:TITLE_MAX_WORDS])
     captions = [_clean(c, CAPTION_MAX_CHARS) for c in (data.get("captions") or [])][:count]
-    if not title or len(captions) < count or not all(captions):
-        raise ValueError("The model's answer was missing the title or a caption.")
+    if len(captions) < count or not all(captions):
+        raise ValueError("The model's answer was missing a caption.")
+    title = make_title(_creator(data.get("creator"), video_title, channel),
+                       _kind(data.get("kind")))
     return title, captions
 
 
-FALLBACK_CAPTIONS = ("Wait For The Ending", "Was He Wrong Here?", "Nobody Saw This Coming",
-                     "Who's Right Here?", "This Got Out Of Hand", "Did He Mean It?",
-                     "Everyone Missed This", "Would You Do This?")
+FALLBACK_CAPTIONS = ("He NEVER Saw This Coming", "Was He WRONG Here?", "Nobody Expected THIS",
+                     "Who's RIGHT Here?", "This Got Out Of HAND", "Did He MEAN It?",
+                     "Everyone MISSED This", "Would YOU Do This?")
 
 
-def fallback_text(video_title, moments):
-    """Local captions when no model is available; the user can edit them."""
+def fallback_creator(video_title, channel=""):
+    """The channel name, or the first words of the video title without one."""
+    name = _clean(channel, 40)
+    if name:
+        return name
     words = re.sub(r"[^\w\s']", " ", video_title or "").split()
-    subject = " ".join(words[:3]) or "This"
-    title = _clean(f"{subject}'s Most REPLAYED Moments", 80)
+    return " ".join(words[:2])
+
+
+def fallback_text(video_title, moments, channel=""):
+    """Local title and captions when no model is available; the user can edit them."""
+    title = make_title(fallback_creator(video_title, channel))
     captions = [FALLBACK_CAPTIONS[i % len(FALLBACK_CAPTIONS)] for i in range(len(moments))]
     return title, captions
 
 
-def write_hooks(video_title, moments, *, key=None, model=None, progress=None,
+def write_hooks(video_title, moments, *, channel="", key=None, model=None, progress=None,
                 request_fn=None):
-    """Return (title, captions, model_used). Falls back to local text on failure."""
+    """Return (title, captions, model_used). Falls back to local text on failure.
+
+    The title is 'Top 5 <creator> <KIND> Moments'; captions are per-clip hooks.
+    """
     key = api_key(key)
     if not key:
-        title, captions = fallback_text(video_title, moments)
+        title, captions = fallback_text(video_title, moments, channel)
         return title, captions, None
     clips = "\n\n".join(f"Rank {m.rank} ({m.duration:.0f}s): {m.text(900) or '[no speech]'}"
                         for m in moments)
@@ -128,7 +174,7 @@ def write_hooks(video_title, moments, *, key=None, model=None, progress=None,
                "reasoning": {"effort": "low", "exclude": True},
                "messages": [{"role": "system", "content": SYSTEM},
                             {"role": "user", "content":
-                             f"Video title: {video_title}\n\n{clips}\n\n"
+                             f"Video title: {video_title}\nChannel: {channel or 'unknown'}\n\n{clips}\n\n"
                              f"Return exactly {len(moments)} captions in rank order."}]}
     chosen = model or os.environ.get("SHORTS_TEXT_MODEL", "").strip()
     candidates = [chosen] if chosen else []
@@ -144,7 +190,7 @@ def write_hooks(video_title, moments, *, key=None, model=None, progress=None,
             if not content.strip():
                 errors.append(f"{name}: empty answer ({choice.get('finish_reason') or 'no reason'})")
                 continue
-            title, captions = _parse(content, len(moments))
+            title, captions = _parse(content, len(moments), video_title, channel)
             return title, captions, name
         except HTTPError as exc:
             errors.append(f"{name}: HTTP {exc.code}")
@@ -152,7 +198,7 @@ def write_hooks(video_title, moments, *, key=None, model=None, progress=None,
                 break
         except Exception as exc:  # keep keys and payloads out of the UI
             errors.append(f"{name}: {type(exc).__name__}")
-    title, captions = fallback_text(video_title, moments)
+    title, captions = fallback_text(video_title, moments, channel)
     if progress:
         progress("AI captions unavailable (" + "; ".join(errors[-4:]) +
                  "). Using simple captions you can edit.")

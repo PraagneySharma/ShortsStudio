@@ -37,6 +37,7 @@ class Moment:
     file_offset: float = 0.0        # original-video second at which `file` begins
     words: list = field(default_factory=list)  # [{start, end, text}] in original-video seconds
     caption: str = ""
+    scene: tuple | None = None      # (start, end) of the continuous scene this clip sits in
 
     @property
     def duration(self) -> float:

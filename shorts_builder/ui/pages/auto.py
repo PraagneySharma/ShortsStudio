@@ -26,7 +26,7 @@ class AutoPage:
         panel = self.panel(
             "Top 5 from the most replayed parts",
             "Uses YouTube's replay heatmap to pick the five hottest moments, downloads only "
-            "those parts, then writes a hook title and a caption for each clip.")
+            "those parts, then writes a Top 5 title and a hook caption for each clip.")
         ctk.CTkLabel(panel, text="YOUTUBE LINK", text_color=MUTED,
                      font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=24)
         row = ctk.CTkFrame(panel, fg_color="transparent")
@@ -77,9 +77,9 @@ class AutoPage:
             f"Plays as rank {', '.join(map(str, PLAY_ORDER))} (most replayed last). "
             f"Tick exactly five clips. Transcript: {project.transcript_source or 'none'}"
             f"{'  ·  Captions by ' + project.model if project.model else ''}.")
-        ctk.CTkLabel(panel, text="HOOK TITLE (TOP OF SCREEN)", text_color=MUTED,
+        ctk.CTkLabel(panel, text="TITLE (TOP OF SCREEN)", text_color=MUTED,
                      font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=24)
-        self.auto_title_entry = self._input(panel, "e.g. He NEVER Should Have Said This", 700)
+        self.auto_title_entry = self._input(panel, "e.g. Top 5 StableRonaldo FUNNIEST Moments", 700)
         self.auto_title_entry.pack(fill="x", padx=24, pady=(5, 14))
         self.auto_title_entry.insert(0, project.title)
 
@@ -246,7 +246,7 @@ class AutoPage:
             messagebox.showinfo("Five clips", "Tick exactly five clips first.")
             return
         if not project.title or not all(m.caption for m in project.selected):
-            messagebox.showinfo("Missing text", "Add a hook title and a caption for every clip.")
+            messagebox.showinfo("Missing text", "Add a title and a caption for every clip.")
             return
         self.start_job("Rendering your Short...",
                        lambda log: self.workflow.auto_render(project, log),
