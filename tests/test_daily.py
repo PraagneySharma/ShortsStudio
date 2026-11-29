@@ -23,6 +23,7 @@ def config(**overrides):
     return {**daily.DEFAULT_CONFIG,
             "sources": [{"channel": "@StableRonaldo"}, {"search": "stable ronaldo"}],
             "trending": {"enabled": False},
+            "weekly_review": {"enabled": False},
             **overrides}
 
 
@@ -31,9 +32,10 @@ class FakeWorkflow:
         self.folder, self.no_heatmap, self.broken = Path(folder), set(no_heatmap), set(broken)
         self.prepared = []
 
-    def auto_prepare(self, url):
+    def auto_prepare(self, url, **plan):
         vid = url.rsplit("=", 1)[1]
         self.prepared.append(vid)
+        self.plans = getattr(self, "plans", []) + [plan]
         if vid in self.no_heatmap:
             raise NoHeatmapError("no heatmap")
         if vid in self.broken:
@@ -156,7 +158,7 @@ class RunnerTests(unittest.TestCase):
     def runner(self, uploader, workflow=None, **cfg):
         return daily.Runner(config(sources=[{"search": "x"}], **cfg), self.history,
                             workflow or FakeWorkflow(self.folder), log=lambda m: None,
-                            uploader=uploader)
+                            uploader=uploader, learned={})
 
     def test_makes_and_uploads_count_and_skips_bad_videos(self):
         uploader = FakeUploader()

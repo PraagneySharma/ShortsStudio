@@ -84,8 +84,11 @@ class StudioWorkflow:
 
     # ------------------------------------------------ heatmap Top 5
     def auto_prepare(self, url, progress=None, *, api_key=None, model=None,
-                     candidates=8, whisper_model="base"):
+                     candidates=8, whisper_model="base", clip_seconds=None, guidance=""):
         """Find the most replayed moments, download only them and write captions.
+
+        `clip_seconds` is the target length of each clip (default 24s) and
+        `guidance` is what the weekly review learned, passed to the caption writer.
 
         Raises heatmap.NoHeatmapError when YouTube has no replay data, so the
         caller can skip the video.
@@ -97,13 +100,15 @@ class StudioWorkflow:
                 "YouTube has no 'most replayed' data for this video "
                 "(usually it is too new or has too few views). Skipped.")
         duration = float(info.get("duration") or buckets[-1][1])
-        moments = heatmap.pick_moments(buckets, duration, count=candidates)
+        target = float(clip_seconds or heatmap.TARGET_CLIP_SECONDS)
+        max_len = min(heatmap.MAX_CLIP_SECONDS, max(heatmap.MIN_CLIP_SECONDS + 2, target + 5))
+        moments = heatmap.pick_moments(buckets, duration, count=candidates, length=target)
         if len(moments) < 5:
             raise heatmap.NoHeatmapError("This video is too short for five separate clips. Skipped.")
         words, source = heatmap.fetch_transcript(info, _stage(progress, 0.05, 0.08))
         for moment in moments:
             moment.words = words
-            heatmap.snap_to_speech(moment, words, duration)
+            heatmap.snap_to_speech(moment, words, duration, max_len=max_len)
         heatmap.resolve_overlaps(moments)
         folder = self.root / "source_videos" / "sections"
         heatmap.download_sections(info, moments, folder, _stage(progress, 0.08, 0.78))
@@ -118,8 +123,9 @@ class StudioWorkflow:
                 if progress:
                     progress(Progress(0.8 + 0.12 * index / 5,
                                       f"Transcribing clip {index + 1}/5 on this computer"))
-                self.transcribe_moment(moment, duration, whisper_model)
-        self.write_captions(project, _stage(progress, 0.92, 1.0), api_key=api_key, model=model)
+                self.transcribe_moment(moment, duration, whisper_model, max_len=max_len)
+        self.write_captions(project, _stage(progress, 0.92, 1.0), api_key=api_key, model=model,
+                            guidance=guidance)
         return project
 
     @staticmethod
@@ -148,7 +154,8 @@ class StudioWorkflow:
             progress(Progress(1.0, f"Scene check done ({trimmed} clip(s) had cuts nearby)"))
         return kept + spare
 
-    def transcribe_moment(self, moment, duration, whisper_model="base"):
+    def transcribe_moment(self, moment, duration, whisper_model="base",
+                          max_len=heatmap.MAX_CLIP_SECONDS):
         """Local Whisper on just this section, when YouTube had no captions."""
         if moment.words or not moment.file:
             return moment
@@ -158,7 +165,7 @@ class StudioWorkflow:
                          "end": w["end"] + moment.file_offset,
                          "text": w["text"]} for w in data.get("words", [])]
         file_end = moment.file_offset + (moment.end - moment.start) + 2 * heatmap.DOWNLOAD_PADDING
-        heatmap.snap_to_speech(moment, moment.words, min(duration, file_end))
+        heatmap.snap_to_speech(moment, moment.words, min(duration, file_end), max_len=max_len)
         moment.start = max(moment.start, moment.file_offset)
         heatmap.keep_in_scene(moment)
         return moment
@@ -171,14 +178,14 @@ class StudioWorkflow:
             moment.rank = rank
         return project.selected
 
-    def write_captions(self, project, progress=None, *, api_key=None, model=None):
+    def write_captions(self, project, progress=None, *, api_key=None, model=None, guidance=""):
         self.rank_selected(project)
         for moment in project.selected:
             self.transcribe_moment(moment, project.duration)
         heatmap.resolve_overlaps(project.selected)
         title, captions, used = ai_text.write_hooks(
             project.video_title, project.selected, channel=project.channel,
-            key=api_key, model=model, progress=progress)
+            key=api_key, model=model, progress=progress, guidance=guidance)
         project.title, project.model = title, used
         for moment, caption in zip(project.selected, captions):
             moment.caption = caption

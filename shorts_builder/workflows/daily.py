@@ -5,6 +5,7 @@
     py -3.13 -m shorts_builder daily run         # one day's batch (what the task runs)
     py -3.13 -m shorts_builder daily install     # Windows scheduled task, daily
     py -3.13 -m shorts_builder daily status      # what was made and uploaded
+    py -3.13 -m shorts_builder daily review      # weekly winners/losers report (also automatic)
 
 Every video ever tried is remembered in `.private/automation_history.json`,
 so the same source is never turned into a second Short. Rendered Shorts that
@@ -25,6 +26,7 @@ from pathlib import Path
 
 from ..config import DATA_ROOT
 from ..services import publishing
+from . import review
 
 PRIVATE = DATA_ROOT / ".private"
 CONFIG_FILE = DATA_ROOT / "automation.json"
@@ -54,6 +56,9 @@ DEFAULT_CONFIG = {
     # of the queue. "watchlist" names jump ahead whenever they trend.
     "trending": {"enabled": True, "geo": "US", "max_topics": 3,
                  "search": "{name} {angle} moments", "limit": 8, "watchlist": []},
+    # Once a week the daily run reviews how the Shorts did and adjusts its choices
+    # (see workflows/review.py). "learn": false writes the report but changes nothing.
+    "weekly_review": {"enabled": True, "learn": True},
 }
 
 MAX_UPLOAD_ATTEMPTS = 3
@@ -114,6 +119,12 @@ class History:
         return [(vid, e) for vid, e in self.videos.items()
                 if e.get("status") == "rendered" and e.get("short") and Path(e["short"]).is_file()
                 and int(e.get("upload_attempts", 0)) < MAX_UPLOAD_ATTEMPTS]
+
+    def recent(self, field, days):
+        """Values of `field` on Shorts rendered in the last `days` days."""
+        since = (datetime.now() - timedelta(days=days)).isoformat()
+        return [e.get(field) for e in self.videos.values()
+                if e.get(field) is not None and str(e.get("rendered_at", "")) >= since]
 
     def uploaded_on(self, day):
         return [e for e in self.videos.values()
@@ -180,19 +191,42 @@ def trending_sources(config, log=print, finder=None):
              "topic": t["name"], "angle": t["angle"]} for t in topics]
 
 
-def discover(config, history, lister=None, log=print, trend_finder=None):
+def order_sources(sources, history, learned):
+    """Regular sources, best first, with (source, weight) pairs.
+
+    The weekly review gives each source a weight (how many times the channel's
+    typical views its Shorts get). Sources used in the last 3 days step back so
+    every source gets turns across the week instead of the first few filling
+    every day.
+    """
+    used = {}
+    for label in history.recent("source", 3):
+        used[label] = used.get(label, 0) + 1
+    rated = []
+    for index, source in enumerate(sources):
+        label = review.source_label(source)
+        weight = max(0.1, review.source_weight(learned, label))
+        rated.append((-(weight / (1 + 0.5 * used.get(label, 0))), index, source, weight))
+    rated.sort(key=lambda r: (r[0], r[1]))
+    return [(source, weight) for _, _, source, weight in rated]
+
+
+def discover(config, history, lister=None, log=print, trend_finder=None, learned=None):
     """Candidate videos from every source, interleaved so no source dominates.
 
     Trending people come first: each round takes one video per trending person
-    before the regular sources.
+    before the regular sources. A source the weekly review rated 2x gets two
+    videos per round, one rated 0.5x gets one every other round.
     """
     lister = lister or _flat_entries
-    sources = trending_sources(config, log, trend_finder) + list(config["sources"])
+    learned = learned if learned is not None else {}
+    trending = [(s, 1.0) for s in trending_sources(config, log, trend_finder)]
+    sources = trending + order_sources(list(config["sources"]), history, learned)
     lo = float(config["min_video_minutes"]) * 60
     hi = float(config["max_video_minutes"]) * 60
     retry = float(config["retry_skipped_after_days"])
     per_source = []
-    for source in sources:
+    for source, weight in sources:
         try:
             target, limit = _source_target(source)
             entries = lister(target, limit)
@@ -215,15 +249,22 @@ def discover(config, history, lister=None, log=print, trend_finder=None):
             found.append({"id": e["id"], "title": e.get("title") or "Untitled",
                           "channel": e.get("channel") or e.get("uploader") or "",
                           "url": "https://www.youtube.com/watch?v=" + e["id"],
-                          "topic": source.get("topic"), "angle": source.get("angle")})
-        log(f"Source {target}: {len(found)} new of {len(entries)} listed")
-        per_source.append(found)
+                          "topic": source.get("topic"), "angle": source.get("angle"),
+                          "source": review.source_label(source)})
+        log(f"Source {target}: {len(found)} new of {len(entries)} listed"
+            + (f" (weight {weight:.1f}x)" if weight != 1.0 else ""))
+        per_source.append([found, weight, 0.0])
     seen, ordered = set(), []
-    for row in range(max((len(s) for s in per_source), default=0)):
-        for found in per_source:
-            if row < len(found) and found[row]["id"] not in seen:
-                seen.add(found[row]["id"])
-                ordered.append(found[row])
+    while any(found for found, _, _ in per_source):
+        for slot in per_source:
+            found, weight = slot[0], slot[1]
+            slot[2] += weight
+            while slot[2] >= 1.0 - 1e-9 and found:
+                slot[2] -= 1.0
+                item = found.pop(0)
+                if item["id"] not in seen:
+                    seen.add(item["id"])
+                    ordered.append(item)
     return ordered
 
 
@@ -251,7 +292,8 @@ def upload_description(project, config):
 # ------------------------------------------------------------------ the run
 class Runner:
     def __init__(self, config=None, history=None, workflow=None, log=print,
-                 uploader=publishing.upload_video, now=None):
+                 uploader=publishing.upload_video, now=None, learned=None, reviewer=None,
+                 rng=None):
         from .pipeline import StudioWorkflow
         self.config = config or load_config()
         self.history = history or History()
@@ -261,6 +303,35 @@ class Runner:
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.upload_blocked = None
         self.uploads_this_run = 0
+        self.learned = learned if learned is not None else review.load_learned()
+        self.reviewer = reviewer
+        self.rng = rng
+
+    def maybe_review(self):
+        """Run the weekly review when one is due. Never stops the daily run."""
+        settings = {**DEFAULT_CONFIG["weekly_review"], **(self.config.get("weekly_review") or {})}
+        if not settings.get("enabled") or not review.review_due(self.learned):
+            return None
+        # Wait until at least one Short is old enough to judge.
+        ready = (datetime.now() - timedelta(days=review.MIN_AGE_DAYS)).isoformat()
+        if not any(e.get("status") == "uploaded" and str(e.get("uploaded_at", "9")) <= ready
+                   for e in self.history.videos.values()):
+            return None
+        try:
+            path = (self.reviewer or review.run_review)(self.history, log=self.log)
+        except Exception as exc:
+            self.log(f"Weekly review skipped: {type(exc).__name__}: {exc}")
+            return None
+        learned = review.load_learned()
+        if settings.get("learn", True):
+            self.learned = learned
+        return path
+
+    def plan(self, candidate):
+        """What this Short tries: clip length (an experiment) and caption guidance."""
+        clip = review.choose_clip_seconds(self.learned, self.history.recent("clip_seconds", 14),
+                                          self.rng)
+        return {"clip_seconds": clip, "guidance": review.caption_guidance(self.learned)}
 
     def _client_file(self):
         configured = self.config.get("client_secret_file")
@@ -303,8 +374,11 @@ class Runner:
         self.log(f"Working on {candidate['title']!r} ({candidate['url']})")
         self.history.set(vid, status="working", title=candidate["title"],
                          channel=candidate["channel"], url=candidate["url"])
+        plan = self.plan(candidate)
+        self.log(f"Plan: {plan['clip_seconds']}s clips"
+                 + (", with lessons from the weekly review" if plan["guidance"] else ""))
         try:
-            project = self.workflow.auto_prepare(candidate["url"])
+            project = self.workflow.auto_prepare(candidate["url"], **plan)
             if candidate.get("topic"):
                 # Name the Short after what is trending, e.g. "Top 5 GTA 6 RAGE Moments".
                 from ..services.ai_text import make_title
@@ -327,9 +401,19 @@ class Runner:
                         Path(moment.file).unlink()
                 except OSError:
                     pass
+        ranked = sorted(project.selected, key=lambda m: m.rank)
+        creator, kind = review.parse_title(project.title)
         entry = self.history.set(
             vid, status="rendered", short=str(short),
             short_title=project.title,
+            # What this Short tried, for the weekly review.
+            source=candidate.get("source"), topic=candidate.get("topic"),
+            creator=creator, kind=kind, clip_seconds=plan["clip_seconds"],
+            captions=[m.caption for m in ranked],
+            clips=[{"rank": m.rank, "seconds": round(m.duration, 2), "heat": round(m.heat, 4)}
+                   for m in ranked],
+            source_seconds=getattr(project, "duration", None),
+            caption_model=getattr(project, "model", None),
             upload_title=upload_title(project.title),
             description=upload_description(project, self.config),
             rendered_at=datetime.now().isoformat(timespec="seconds"))
@@ -340,6 +424,9 @@ class Runner:
         count = int(count or self.config["videos_per_day"])
         summary = {"uploaded": [], "rendered": [], "skipped": 0, "failed": 0}
 
+        if not dry_run:
+            self.maybe_review()
+
         pending = self.history.pending_uploads()
         if pending:
             self.log(f"{len(pending)} Short(s) from earlier runs are waiting to upload")
@@ -349,7 +436,7 @@ class Runner:
             if self.upload(vid, entry):
                 summary["uploaded"].append(vid)
 
-        candidates = discover(self.config, self.history, log=self.log)
+        candidates = discover(self.config, self.history, log=self.log, learned=self.learned)
         self.log(f"{len(candidates)} candidate video(s) found")
         if dry_run:
             for c in candidates[:count]:
@@ -488,6 +575,8 @@ def main(argv=None):
     sub.add_parser("uninstall", help="remove the scheduled task")
     sub.add_parser("status", help="show recent results")
     sub.add_parser("whoami", help="show which YouTube channel uploads go to")
+    rev = sub.add_parser("review", help="weekly review of how the Shorts did (runs weekly by itself)")
+    rev.add_argument("--no-ai", action="store_true", help="skip the AI-written summary")
     args = parser.parse_args(argv)
 
     if args.command == "init":
@@ -497,8 +586,12 @@ def main(argv=None):
     if args.command == "auth":
         config = load_config()
         client = args.client or config.get("client_secret_file") or publishing.DEFAULT_CLIENT_FILE
-        credentials = publishing.get_credentials(client, interactive=True)
+        # Always a fresh sign-in, so new permissions (analytics) are asked for.
+        credentials = publishing.get_credentials(client, interactive=True, force=True)
         print(f"Signed in. Token saved to {publishing.TOKEN_FILE}")
+        if not publishing.has_scope(credentials, publishing.ANALYTICS_SCOPE):
+            print("Note: the analytics permission was not granted; the weekly review will "
+                  "only see public view counts. Run `daily auth` again and allow it.")
         title = publishing.channel_title(credentials)
         print(f"Uploads will go to the YouTube channel: {title}" if title else
               "Could not read the channel name; check YouTube Studio after the first upload.")
@@ -514,6 +607,15 @@ def main(argv=None):
     if args.command == "whoami":
         credentials = publishing.get_credentials(interactive=False)
         print(publishing.channel_title(credentials) or "Unknown (sign in again with `daily auth`)")
+        return 0
+    if args.command == "review":
+        log, _ = _file_logger()
+        try:
+            path = review.run_review(History(), log=log, use_ai=not args.no_ai)
+        except publishing.AuthorizationRequired as exc:
+            print(exc)
+            return 1
+        print(f"Report: {path}")
         return 0
     if args.command == "status":
         history = History()

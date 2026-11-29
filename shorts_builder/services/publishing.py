@@ -9,9 +9,12 @@ from pathlib import Path
 
 from ..config import DATA_ROOT
 
+ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
-          # Read-only, only to show which channel the sign-in picked.
-          "https://www.googleapis.com/auth/youtube.readonly"]
+          # Read-only: which channel the sign-in picked, and public view counts.
+          "https://www.googleapis.com/auth/youtube.readonly",
+          # Read-only: retention, average view % and engaged views for the weekly review.
+          ANALYTICS_SCOPE]
 PRIVATE_DIRECTORY = DATA_ROOT / ".private"
 TOKEN_FILE = PRIVATE_DIRECTORY / "youtube_token.json"
 DEFAULT_CLIENT_FILE = PRIVATE_DIRECTORY / "client_secret.json"
@@ -31,14 +34,17 @@ def _save(credentials, token_file):
     token_file.write_text(credentials.to_json(), encoding="utf-8")
 
 
-def get_credentials(client_file=None, *, token_file=TOKEN_FILE, interactive=True):
-    """Return valid credentials, refreshing or re-authorizing when needed."""
+def get_credentials(client_file=None, *, token_file=TOKEN_FILE, interactive=True, force=False):
+    """Return valid credentials, refreshing or re-authorizing when needed.
+
+    `force` ignores the saved sign-in and asks again (to grant new permissions).
+    """
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
     token_file = Path(token_file)
     credentials = None
-    if token_file.is_file():
+    if token_file.is_file() and not force:
         try:
             credentials = Credentials.from_authorized_user_file(str(token_file))
         except ValueError:
@@ -66,6 +72,12 @@ def get_credentials(client_file=None, *, token_file=TOKEN_FILE, interactive=True
                                         access_type="offline", prompt="consent")
     _save(credentials, token_file)
     return credentials
+
+
+def has_scope(credentials, scope):
+    """True when the saved sign-in includes `scope` (older sign-ins lack analytics)."""
+    granted = getattr(credentials, "scopes", None) or getattr(credentials, "granted_scopes", None)
+    return bool(granted) and scope in set(granted)
 
 
 def channel_title(credentials):

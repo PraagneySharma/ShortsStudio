@@ -157,7 +157,7 @@ def fallback_text(video_title, moments, channel=""):
 
 
 def write_hooks(video_title, moments, *, channel="", key=None, model=None, progress=None,
-                request_fn=None):
+                request_fn=None, guidance=""):
     """Return (title, captions, model_used). Falls back to local text on failure.
 
     The title is 'Top 5 <creator> <KIND> Moments'; captions are per-clip hooks.
@@ -175,7 +175,9 @@ def write_hooks(video_title, moments, *, channel="", key=None, model=None, progr
                "messages": [{"role": "system", "content": SYSTEM},
                             {"role": "user", "content":
                              f"Video title: {video_title}\nChannel: {channel or 'unknown'}\n\n{clips}\n\n"
-                             f"Return exactly {len(moments)} captions in rank order."}]}
+                             + (f"What we learned from this channel's own numbers:\n{guidance}\n\n"
+                                if guidance else "")
+                             + f"Return exactly {len(moments)} captions in rank order."}]}
     chosen = model or os.environ.get("SHORTS_TEXT_MODEL", "").strip()
     candidates = [chosen] if chosen else []
     candidates += [m for m in free_models(request_fn)[:4] if m not in candidates]

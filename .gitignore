@@ -99,3 +99,6 @@ dist_new/
 
 # Daily autopilot settings (per computer)
 automation.json
+
+# Weekly review reports (per computer)
+reports/

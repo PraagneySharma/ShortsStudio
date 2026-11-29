@@ -45,7 +45,7 @@ Smart Detection combines visual changes and speech continuity; it **does not alw
 
 ## Daily autopilot (optional)
 
-`py -3.13 -m shorts_builder daily run` finds new videos from the channels and searches in `automation.json`, makes a Top 5 Short from each, and uploads them. `daily install` schedules it every day. Setup, settings and YouTube's upload limits are in [Daily autopilot](docs/AUTOMATION.md).
+`py -3.13 -m shorts_builder daily run` finds new videos from the channels and searches in `automation.json`, makes a Top 5 Short from each, and uploads them. `daily install` schedules it every day. Once a week the run also reviews how the Shorts did, writes a report to `reports/` and adjusts its sources, clip length and captions. Setup, settings and YouTube's upload limits are in [Daily autopilot](docs/AUTOMATION.md).
 
 For feature details and troubleshooting, see the [User Guide](docs/USER_GUIDE.md).
 
