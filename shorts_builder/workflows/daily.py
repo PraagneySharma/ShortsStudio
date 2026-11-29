@@ -143,8 +143,12 @@ def _source_target(source):
         return channel, int(source.get("recent", 30))
     if source.get("search"):
         limit = max(1, min(50, int(source.get("limit", 15))))
-        kind = "ytsearchdate" if source.get("newest") else "ytsearch"  # newest first
-        return f"{kind}{limit}:{source['search']}", limit
+        if source.get("newest"):
+            # yt-dlp has no date-sorted search prefix; YouTube's own "upload date" sort (sp=CAI%3D).
+            from urllib.parse import quote_plus
+            return ("https://www.youtube.com/results?search_query="
+                    f"{quote_plus(source['search'])}&sp=CAI%3D"), limit
+        return f"ytsearch{limit}:{source['search']}", limit
     if source.get("playlist"):
         return source["playlist"], int(source.get("recent", 50))
     raise ValueError(f"A source needs 'channel', 'search' or 'playlist': {source}")

@@ -77,7 +77,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(daily._source_target({"search": "funny", "limit": 5}),
                          ("ytsearch5:funny", 5))
         self.assertEqual(daily._source_target({"search": "funny", "limit": 5, "newest": True}),
-                         ("ytsearchdate5:funny", 5))
+                         ("https://www.youtube.com/results?search_query=funny&sp=CAI%3D", 5))
         with self.assertRaises(ValueError):
             daily._source_target({})
 
