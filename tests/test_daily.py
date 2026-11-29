@@ -22,6 +22,7 @@ def entry(vid, duration=600, **extra):
 def config(**overrides):
     return {**daily.DEFAULT_CONFIG,
             "sources": [{"channel": "@StableRonaldo"}, {"search": "stable ronaldo"}],
+            "trending": {"enabled": False},
             **overrides}
 
 
@@ -77,7 +78,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(daily._source_target({"search": "funny", "limit": 5}),
                          ("ytsearch5:funny", 5))
         self.assertEqual(daily._source_target({"search": "funny", "limit": 5, "newest": True}),
-                         ("ytsearchdate5:funny", 5))
+                         ("https://www.youtube.com/results?search_query=funny&sp=CAI%3D", 5))
         with self.assertRaises(ValueError):
             daily._source_target({})
 
@@ -99,6 +100,27 @@ class DiscoveryTests(unittest.TestCase):
         found = daily.discover(config(sources=[{"channel": "@StableRonaldo"}]), self.history,
                                lister=lambda t, n: lists.get(t, []), log=lambda m: None)
         self.assertEqual([c["id"] for c in found], ["s1"])
+
+    def test_trending_people_go_first(self):
+        lists = {"ytsearch8:GTA 6 rage moments": [entry("t1"), entry("t2")],
+                 "https://www.youtube.com/@StableRonaldo/videos": [entry("a1")],
+                 "ytsearch15:stable ronaldo": [entry("b1")]}
+        cfg = config(trending={"enabled": True, "max_topics": 2})
+        found = daily.discover(cfg, self.history, lister=lambda t, n: lists.get(t, []),
+                               log=lambda m: None,
+                               trend_finder=lambda geo, n, watchlist: [
+                                   {"name": "GTA 6", "angle": "RAGE"}])
+        self.assertEqual([c["id"] for c in found], ["t1", "a1", "b1", "t2"])
+        self.assertEqual((found[0]["topic"], found[0]["angle"]), ("GTA 6", "RAGE"))
+
+    def test_trends_failure_falls_back_to_regular_sources(self):
+        def broken(*args, **kwargs):
+            raise OSError("offline")
+        found = daily.discover(config(trending={"enabled": True},
+                                      sources=[{"search": "stable ronaldo"}]),
+                               self.history, lister=lambda t, n: [entry("b1")],
+                               log=lambda m: None, trend_finder=broken)
+        self.assertEqual([c["id"] for c in found], ["b1"])
 
     def test_failing_source_does_not_stop_others(self):
         def lister(target, limit):
@@ -153,6 +175,15 @@ class RunnerTests(unittest.TestCase):
         # A second run never reuses a source video.
         summary = self.runner(FakeUploader()).run(count=2)
         self.assertEqual(summary["uploaded"], ["v5", "v6"])
+
+    def test_trending_candidate_names_the_short_after_the_topic(self):
+        uploader = FakeUploader()
+        runner = self.runner(uploader)
+        runner.make_short({"id": "g1", "title": "GTA 6 rage", "channel": "x",
+                           "url": "https://www.youtube.com/watch?v=g1",
+                           "topic": "GTA 6", "angle": "RAGE"})
+        self.assertEqual(self.history.videos["g1"]["upload_title"],
+                         "Top 5 GTA 6 RAGE Moments #shorts")
 
     def test_quota_stop_queues_rendered_shorts_for_next_run(self):
         summary = self.runner(FakeUploader(limit_after=2)).run(count=4)

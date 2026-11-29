@@ -50,6 +50,10 @@ DEFAULT_CONFIG = {
     "description_footer": "#shorts",
     "delete_source_clips": True,
     "client_secret_file": "",
+    # People/games/events the public is searching for today (Google Trends) go to the front
+    # of the queue. "watchlist" names jump ahead whenever they trend.
+    "trending": {"enabled": True, "geo": "US", "max_topics": 3,
+                 "search": "{name} {angle} moments", "limit": 8, "watchlist": []},
 }
 
 MAX_UPLOAD_ATTEMPTS = 3
@@ -143,21 +147,52 @@ def _source_target(source):
         return channel, int(source.get("recent", 30))
     if source.get("search"):
         limit = max(1, min(50, int(source.get("limit", 15))))
-        kind = "ytsearchdate" if source.get("newest") else "ytsearch"  # newest first
-        return f"{kind}{limit}:{source['search']}", limit
+        if source.get("newest"):
+            # yt-dlp has no date-sorted search prefix; YouTube's own "upload date" sort (sp=CAI%3D).
+            from urllib.parse import quote_plus
+            return ("https://www.youtube.com/results?search_query="
+                    f"{quote_plus(source['search'])}&sp=CAI%3D"), limit
+        return f"ytsearch{limit}:{source['search']}", limit
     if source.get("playlist"):
         return source["playlist"], int(source.get("recent", 50))
     raise ValueError(f"A source needs 'channel', 'search' or 'playlist': {source}")
 
 
-def discover(config, history, lister=None, log=print):
-    """Candidate videos from every source, interleaved so no source dominates."""
+def trending_sources(config, log=print, finder=None):
+    """Search sources for today's trending people and topics (empty if off or Trends fails)."""
+    settings = {**DEFAULT_CONFIG["trending"], **(config.get("trending") or {})}
+    if not settings.get("enabled"):
+        return []
+    count = int(settings.get("max_topics", settings.get("max_people", 3)))
+    try:
+        if finder is None:
+            from ..services.trends import trending_topics as finder
+        topics = finder(settings.get("geo", "US"), count,
+                        watchlist=settings.get("watchlist") or [])
+    except Exception as exc:
+        log(f"Google Trends unavailable ({type(exc).__name__}: {exc}); using regular sources only")
+        return []
+    if topics:
+        log("Trending today: " + ", ".join(f"{t['name']} ({t['angle']})" for t in topics))
+    template = settings.get("search") or "{name} {angle} moments"
+    return [{"search": template.format(name=t["name"], angle=t["angle"].lower()),
+             "limit": int(settings.get("limit", 8)),
+             "topic": t["name"], "angle": t["angle"]} for t in topics]
+
+
+def discover(config, history, lister=None, log=print, trend_finder=None):
+    """Candidate videos from every source, interleaved so no source dominates.
+
+    Trending people come first: each round takes one video per trending person
+    before the regular sources.
+    """
     lister = lister or _flat_entries
+    sources = trending_sources(config, log, trend_finder) + list(config["sources"])
     lo = float(config["min_video_minutes"]) * 60
     hi = float(config["max_video_minutes"]) * 60
     retry = float(config["retry_skipped_after_days"])
     per_source = []
-    for source in config["sources"]:
+    for source in sources:
         try:
             target, limit = _source_target(source)
             entries = lister(target, limit)
@@ -179,7 +214,8 @@ def discover(config, history, lister=None, log=print):
                 continue
             found.append({"id": e["id"], "title": e.get("title") or "Untitled",
                           "channel": e.get("channel") or e.get("uploader") or "",
-                          "url": "https://www.youtube.com/watch?v=" + e["id"]})
+                          "url": "https://www.youtube.com/watch?v=" + e["id"],
+                          "topic": source.get("topic"), "angle": source.get("angle")})
         log(f"Source {target}: {len(found)} new of {len(entries)} listed")
         per_source.append(found)
     seen, ordered = set(), []
@@ -269,6 +305,10 @@ class Runner:
                          channel=candidate["channel"], url=candidate["url"])
         try:
             project = self.workflow.auto_prepare(candidate["url"])
+            if candidate.get("topic"):
+                # Name the Short after what is trending, e.g. "Top 5 GTA 6 RAGE Moments".
+                from ..services.ai_text import make_title
+                project.title = make_title(candidate["topic"], candidate.get("angle"))
             short = self.workflow.auto_render(project)
         except NoHeatmapError as exc:
             self.history.set(vid, status="skipped", reason=str(exc)[:300])
