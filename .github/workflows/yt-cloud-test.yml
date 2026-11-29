@@ -1,0 +1,17 @@
+name: yt-cloud-test
+on:
+  push:
+    branches: [claude/cloud-yt-test]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pip install -U yt-dlp && sudo apt-get install -y ffmpeg >/dev/null
+      - name: search
+        run: yt-dlp --flat-playlist --print "%(id)s %(title)s" "ytsearch3:kai cenat funniest moments"
+      - name: download
+        run: |
+          for q in "kai cenat funniest moments" "ishowspeed rage moments" "gta 6 funny moments"; do
+            yt-dlp -f "best[height<=720]/best" --download-sections "*60-80" -o "%(id)s.%(ext)s" "ytsearch1:$q" || echo "FAILED: $q"
+          done
+          ls -la
