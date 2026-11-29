@@ -1,5 +1,6 @@
 """Tests for the daily autopilot: discovery, history, render/upload queue."""
 import json
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -244,7 +245,7 @@ class TextAndTaskTests(unittest.TestCase):
         import subprocess
         daily.hide_console_windows()
         daily.hide_console_windows()
-        self.assertEqual(subprocess.run(["true"]).returncode, 0)
+        self.assertEqual(subprocess.run([sys.executable, "-c", "pass"]).returncode, 0)
 
     def test_upload_title_fits_youtube_limit(self):
         self.assertEqual(daily.upload_title("  Top 5   Funny "), "Top 5 Funny #shorts")
