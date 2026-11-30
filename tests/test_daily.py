@@ -96,6 +96,15 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([c["id"] for c in found], ["a1", "b1", "a2", "b2"])
         self.assertTrue(found[0]["url"].endswith("v=a1"))
 
+    def test_channels_and_playlists_in_search_results_are_ignored(self):
+        lists = {"ytsearch15:xqc": [
+            {"id": "UCGmOuk25_FNmJxhCJ4Bt7zQ", "title": "xQc Clips", "ie_key": "YoutubeTab"},
+            {"id": "PLabcdefghijklmnop", "title": "Playlist"},
+            entry("abcdefghijk")]}
+        found = daily.discover(config(sources=[{"search": "xqc"}]), self.history,
+                               lister=lambda t, n: lists.get(t, []), log=lambda m: None)
+        self.assertEqual([c["id"] for c in found], ["abcdefghijk"])
+
     def test_channel_without_videos_tab_falls_back_to_streams(self):
         lists = {"https://www.youtube.com/@StableRonaldo/streams": [entry("s1")]}
         found = daily.discover(config(sources=[{"channel": "@StableRonaldo"}]), self.history,

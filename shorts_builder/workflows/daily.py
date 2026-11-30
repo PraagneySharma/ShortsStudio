@@ -163,6 +163,14 @@ def _source_target(source):
     raise ValueError(f"A source needs 'channel', 'search' or 'playlist': {source}")
 
 
+def is_video(entry):
+    """Search results can include channels and playlists ("xQc Clips"). Video
+    ids are 11 characters; channel (UC...) and playlist ids are longer."""
+    if entry.get("ie_key") in ("YoutubeTab", "YoutubePlaylist"):
+        return False
+    return len(str(entry.get("id") or "")) <= 11
+
+
 def trending_sources(config, log=print, finder=None):
     """Search sources for today's trending people and topics (empty if off or Trends fails)."""
     settings = {**DEFAULT_CONFIG["trending"], **(config.get("trending") or {})}
@@ -210,6 +218,8 @@ def discover(config, history, lister=None, log=print, trend_finder=None):
             continue
         found = []
         for e in entries:
+            if not is_video(e):
+                continue
             duration = e.get("duration")
             if duration is not None and not lo <= float(duration) <= hi:
                 continue
