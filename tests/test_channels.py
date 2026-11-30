@@ -41,8 +41,8 @@ class ChannelTempDirs(unittest.TestCase):
 class ChannelSettingsTests(ChannelTempDirs):
     def test_presets_cover_the_three_channels_with_their_formats(self):
         self.assertEqual(channels.known_channels()[:3],
-                         ["PhilisophicalFreeSpeech", "Core_P", "Core_A"])
-        speech = channels.load_config("PhilisophicalFreeSpeech", daily.DEFAULT_CONFIG)
+                         ["PhilosophicalFreeSpeech", "Core_P", "Core_A"])
+        speech = channels.load_config("PhilosophicalFreeSpeech", daily.DEFAULT_CONFIG)
         self.assertEqual(speech["format"], "speech")
         self.assertFalse(any("tate" in json.dumps(s).lower() for s in speech["sources"]))
         self.assertEqual(channels.load_config("Core_P", daily.DEFAULT_CONFIG)["animation"],
@@ -74,7 +74,7 @@ class ChannelSettingsTests(ChannelTempDirs):
 
     def test_title_matches(self):
         self.assertTrue(channels.title_matches("Core_P", "Core P"))
-        self.assertTrue(channels.title_matches("PhilisophicalFreeSpeech", "philisophicalfreespeech"))
+        self.assertTrue(channels.title_matches("PhilosophicalFreeSpeech", "philosophicalfreespeech"))
         self.assertFalse(channels.title_matches("Core_P", "Top5_P"))
         self.assertFalse(channels.title_matches("Core_P", ""))
 
@@ -115,7 +115,7 @@ class RunAllTests(ChannelTempDirs):
         with unittest.mock.patch.object(daily, "load_config", return_value=config()):
             daily.run_all(self.args(), lines.append, self.fake_runner(calls, broken={"speech"}))
         self.assertEqual(len(calls), 4)
-        self.assertTrue(any("[PhilisophicalFreeSpeech] Stopped: RuntimeError" in l for l in lines))
+        self.assertTrue(any("[PhilosophicalFreeSpeech] Stopped: RuntimeError" in l for l in lines))
 
     def test_channel_flag_and_disabled_channels(self):
         self.sign_in("Core_A")
