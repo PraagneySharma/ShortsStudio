@@ -22,7 +22,7 @@ PRIVATE_CHANNELS = DATA_ROOT / ".private" / "channels"
 # The niches agreed for each channel. Anything here can be overridden in
 # channels/<Name>.json (`daily init --channel <Name>` writes a copy to edit).
 PRESETS = {
-    "PhilisophicalFreeSpeech": {
+    "PhilosophicalFreeSpeech": {
         "format": "speech",
         "videos_per_day": 2,
         "publish_interval_minutes": 180,

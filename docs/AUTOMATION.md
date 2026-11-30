@@ -79,7 +79,7 @@ sign-in, settings and history**, so nothing gets mixed up.
 
 | Channel | What it posts | Format |
 |---|---|---|
-| `PhilisophicalFreeSpeech` | Motivational and philosophical speech clips (David Goggins, Jocko Willink, Jordan Peterson, Alan Watts, Eric Thomas, Ryan Holiday) | `speech`: the most replayed 25–58 s of the talk, cut on sentence ends, with a hook title, the speaker's name and word-by-word captions |
+| `PhilosophicalFreeSpeech` | Motivational and philosophical speech clips (David Goggins, Jocko Willink, Jordan Peterson, Alan Watts, Eric Thomas, Ryan Holiday) | `speech`: the most replayed 25–58 s of the talk, cut on sentence ends, with a hook title, the speaker's name and word-by-word captions |
 | `Core_P` | Funny streamer and podcast moments | `split`: the moment on top, our own **escape-the-rings** animation below (a ball bouncing in spinning rings, escaping through the gaps) |
 | `Core_A` | Sports and gaming fails and clutch plays | `split`: the moment on top, our own **marble race** animation below (six marbles race down a peg board, the winners are tallied) |
 
@@ -92,7 +92,7 @@ and reuploads of his content get strikes.
 channel picker every time. Pick the matching channel (brand account):
 
 ```powershell
-py -3.13 -m shorts_builder daily auth --channel PhilisophicalFreeSpeech
+py -3.13 -m shorts_builder daily auth --channel PhilosophicalFreeSpeech
 py -3.13 -m shorts_builder daily auth --channel Core_P
 py -3.13 -m shorts_builder daily auth --channel Core_A
 py -3.13 -m shorts_builder daily channels      # who is signed in, format, Shorts per day
