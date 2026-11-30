@@ -99,3 +99,4 @@ dist_new/
 
 # Daily autopilot settings (per computer)
 automation.json
+channels/

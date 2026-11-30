@@ -204,3 +204,78 @@ def write_hooks(video_title, moments, *, channel="", key=None, model=None, progr
         progress("AI captions unavailable (" + "; ".join(errors[-4:]) +
                  "). Using simple captions you can edit.")
     return title, captions, None
+
+
+# ------------------------------------------------ one-clip Shorts (speech, split screen)
+SINGLE_TITLE_MAX_CHARS = 55
+SINGLE_PROMPTS = {
+    "speech": (
+        "You write the on-screen title for a YouTube Short that is one clip of a "
+        "speech, lecture or podcast. You get the speaker and the clip's transcript. "
+        "Write one title that states the clip's core idea as a hook a viewer can't "
+        "scroll past (e.g. 'Discipline Is Doing It When You HATE It', 'Why Comfort "
+        "Is Slowly KILLING You'). Put the one most important word in ALL CAPS and "
+        "the rest in Title Case."),
+    "moment": (
+        "You write the on-screen title for a YouTube Short that is one funny or "
+        "crazy moment from a video. You get the video's title and the clip's "
+        "transcript. Write one hook that creates curiosity without spoiling the "
+        "punchline (e.g. 'He Did NOT See This Coming', 'Wait For The ENDING'). Put "
+        "the one most important word in ALL CAPS and the rest in Title Case."),
+}
+SINGLE_FALLBACKS = {
+    "speech": ("{name} Will Change How You THINK", "Listen To This When You Feel LOST",
+               "Nobody TELLS You This", "This Is Why You Can't QUIT",
+               "{name} On What Really MATTERS", "Hear This Before You GIVE UP"),
+    "moment": ("He Did NOT See This Coming", "Wait For The ENDING", "Nobody Expected THIS",
+               "This Got Out Of HAND", "I Can't BELIEVE This Happened",
+               "Watch Until The END"),
+}
+
+
+def fallback_single_title(kind, name="", seed=""):
+    options = SINGLE_FALLBACKS.get(kind, SINGLE_FALLBACKS["moment"])
+    if not name:
+        options = [o for o in options if "{name}" not in o] or options
+    pick = options[sum(map(ord, str(seed))) % len(options)]
+    return pick.format(name=name).strip()
+
+
+def write_single_title(kind, video_title, transcript, *, name="", seed="", key=None,
+                       model=None, request_fn=None):
+    """(title, model_used) for a one-clip Short; a local title when no model answers.
+
+    Sends only the video title, the speaker/creator name and the clip's transcript.
+    """
+    key = api_key(key)
+    fallback = fallback_single_title(kind, name, seed)
+    if not key or not str(transcript or "").strip():
+        return fallback, None
+    system = (SINGLE_PROMPTS.get(kind, SINGLE_PROMPTS["moment"]) +
+              f" At most {SINGLE_TITLE_MAX_CHARS} characters. Base it on what is actually "
+              "said. No emojis, hashtags, quotes, slurs or made-up facts. "
+              'Reply with JSON only: {"title": "..."}')
+    payload = {"temperature": 0.8, "max_tokens": 3000,
+               "reasoning": {"effort": "low", "exclude": True},
+               "messages": [{"role": "system", "content": system},
+                            {"role": "user", "content":
+                             f"Video title: {video_title}\nSpeaker/creator: {name or 'unknown'}"
+                             f"\n\nClip transcript:\n{str(transcript)[:2500]}"}]}
+    chosen = model or os.environ.get("SHORTS_TEXT_MODEL", "").strip()
+    candidates = [chosen] if chosen else []
+    candidates += [m for m in free_models(request_fn)[:4] if m not in candidates]
+    for name_ in candidates:
+        try:
+            response = _post({**payload, "model": name_}, key, request_fn=request_fn)
+            content = response["choices"][0]["message"].get("content") or ""
+            match = re.search(r"\{.*\}", content, re.DOTALL)
+            title = _clean(json.loads(match.group(0) if match else content).get("title"),
+                           SINGLE_TITLE_MAX_CHARS)
+            if title:
+                return title, name_
+        except HTTPError as exc:
+            if exc.code in (401, 402):
+                break
+        except Exception:
+            continue
+    return fallback, None

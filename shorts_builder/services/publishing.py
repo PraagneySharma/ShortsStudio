@@ -54,16 +54,19 @@ def get_credentials(client_file=None, *, token_file=TOKEN_FILE, interactive=True
             credentials = None
     if not interactive:
         raise AuthorizationRequired(
-            "The saved YouTube sign-in is missing or expired. Run "
-            "`py -3.13 -m shorts_builder daily auth` once to sign in again.")
+            f"The saved YouTube sign-in ({token_file.name} in {token_file.parent}) is missing "
+            "or expired. Run `py -3.13 -m shorts_builder daily auth` (add `--channel <Name>` "
+            "for an extra channel) once to sign in again.")
     client_file = Path(client_file or DEFAULT_CLIENT_FILE)
     if not client_file.is_file():
         raise FileNotFoundError(
             f"Google OAuth Desktop client JSON not found at {client_file}.")
     from google_auth_oauthlib.flow import InstalledAppFlow
     flow = InstalledAppFlow.from_client_secrets_file(str(client_file), SCOPES)
-    credentials = flow.run_local_server(port=0, open_browser=True,
-                                        access_type="offline", prompt="consent")
+    # select_account makes Google show the account and channel picker every
+    # time, so each channel's sign-in can pick its own brand account.
+    credentials = flow.run_local_server(port=0, open_browser=True, access_type="offline",
+                                        prompt="select_account consent")
     _save(credentials, token_file)
     return credentials
 
