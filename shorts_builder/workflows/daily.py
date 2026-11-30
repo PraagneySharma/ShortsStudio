@@ -1,10 +1,14 @@
-"""Daily autopilot: find new videos, make Top 5 Shorts and upload them.
+"""Daily autopilot: find new videos, make Shorts and upload them to every channel.
 
     py -3.13 -m shorts_builder daily init        # write automation.json to edit
     py -3.13 -m shorts_builder daily auth        # sign in to YouTube once
     py -3.13 -m shorts_builder daily run         # one day's batch (what the task runs)
     py -3.13 -m shorts_builder daily install     # Windows scheduled task, daily
     py -3.13 -m shorts_builder daily status      # what was made and uploaded
+    py -3.13 -m shorts_builder daily channels    # the extra channels and their sign-ins
+
+Add `--channel <Name>` to init/auth/run/status/whoami for an extra channel
+(see workflows/channels.py); `run` with no flag does every signed-in channel.
 
 Every video ever tried is remembered in `.private/automation_history.json`,
 so the same source is never turned into a second Short. Rendered Shorts that
@@ -291,7 +295,7 @@ def upload_description(project, config):
 # ------------------------------------------------------------------ the run
 class Runner:
     def __init__(self, config=None, history=None, workflow=None, log=print,
-                 uploader=publishing.upload_video, now=None):
+                 uploader=publishing.upload_video, now=None, token_file=None):
         from .pipeline import StudioWorkflow
         self.config = config or load_config()
         self.history = history or History()
@@ -301,6 +305,8 @@ class Runner:
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.upload_blocked = None
         self.uploads_this_run = 0
+        # An extra channel's own sign-in (None = the main channel's).
+        self.token_file = token_file
 
     def _client_file(self):
         configured = self.config.get("client_secret_file")
@@ -314,12 +320,13 @@ class Runner:
         publish_at = None
         if interval > 0:
             publish_at = self.now() + timedelta(minutes=interval * (self.uploads_this_run + 1))
+        extra = {"token_file": self.token_file} if self.token_file else {}
         try:
             url = self.uploader(entry["short"], entry["upload_title"], entry["description"],
                                 self._client_file(), privacy=self.config["privacy"],
                                 made_for_kids=self.config["made_for_kids"],
                                 tags=self.config.get("tags"), publish_at=publish_at,
-                                interactive=False, progress=None)
+                                interactive=False, progress=None, **extra)
         except (publishing.UploadLimitReached, publishing.AuthorizationRequired) as exc:
             self.upload_blocked = str(exc)
             self.log(f"Uploads paused for this run: {exc}")
@@ -345,7 +352,10 @@ class Runner:
                          channel=candidate["channel"], url=candidate["url"])
         try:
             project = self.workflow.auto_prepare(candidate["url"])
-            if candidate.get("topic"):
+            if hasattr(self.workflow, "title_for"):
+                # One-clip formats (speech, split screen) write their own hook title.
+                project.title = self.workflow.title_for(project, candidate)
+            elif candidate.get("topic"):
                 # Name the Short after what is trending, e.g. "Top 5 GTA 6 RAGE Moments".
                 from ..services.ai_text import make_title
                 project.title = make_title(candidate["topic"], candidate.get("angle"))
@@ -534,31 +544,132 @@ def hide_console_windows():
     subprocess.Popen.__init__ = init
 
 
+MAIN_CHANNEL = "Top5_P"   # label in logs for the original channel and its files
+
+
+def _status(history):
+    counts = {}
+    for entry in history.videos.values():
+        counts[entry.get("status")] = counts.get(entry.get("status"), 0) + 1
+    print("Totals:", ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "nothing yet")
+    recent = sorted(history.videos.items(), key=lambda kv: kv[1].get("updated", ""))[-15:]
+    for vid, e in recent:
+        print(f"{e.get('updated', '')}  {e.get('status', ''):<16} {e.get('title', vid)[:60]}"
+              f"  {e.get('youtube_url', '')}")
+
+
+def _auth_channel(name, client):
+    from . import channels
+    token = channels.token_file(name)
+    print(f"Signing in for {name}. In the browser, pick your Google account and then "
+          f"the {name} channel (brand account).")
+    credentials = publishing.get_credentials(client, token_file=token, interactive=True)
+    title = publishing.channel_title(credentials)
+    if title and not channels.title_matches(name, title):
+        print(f"That sign-in uploads to the channel '{title}', not '{name}'.")
+        answer = input(f"Keep it for {name} anyway? [y/N] ").strip().lower()
+        if answer not in ("y", "yes"):
+            token.unlink(missing_ok=True)
+            print(f"Sign-in removed. Run `daily auth --channel {name}` again and pick {name}.")
+            return 1
+    print(f"Signed in. Token saved to {token}")
+    print(f"{name} uploads will go to the YouTube channel: {title}" if title else
+          "Could not read the channel name; check YouTube Studio after the first upload.")
+    return 0
+
+
+def run_all(args, log, runner=None):
+    """Run the main channel and every signed-in extra channel, one after another.
+
+    `--channel` runs just that one; `--main` just the original Top 5 channel.
+    A failure in one channel is logged and the others still run.
+    """
+    from . import channels, formats
+    runner = runner or Runner
+    if args.channel:
+        targets = [channels.resolve(args.channel)]
+    elif args.main:
+        targets = [None]
+    else:
+        targets = [None] + channels.known_channels()
+    results = {}
+    for name in targets:
+        label = name or MAIN_CHANNEL
+
+        def prefixed(message, label=label):
+            log(f"[{label}] {message}")
+        try:
+            if name is None:
+                config = load_config()
+                if args.no_upload:
+                    config["upload"] = False
+                prefixed("Starting")
+                results[label] = runner(config, log=prefixed).run(count=args.count,
+                                                                   dry_run=args.dry_run)
+                continue
+            config = channels.load_config(name, DEFAULT_CONFIG)
+            if config.get("enabled") is False:
+                prefixed("Turned off (\"enabled\": false); skipped")
+                continue
+            if args.no_upload:
+                config["upload"] = False
+            if not channels.signed_in(name) and config.get("upload", True) and not args.dry_run:
+                prefixed(f"Not signed in yet; skipped. Run `daily auth --channel {name}` once.")
+                continue
+            prefixed(f"Starting ({config.get('format', 'top5')} format)")
+            results[label] = runner(
+                config, history=History(channels.history_file(name)),
+                workflow=formats.workflow_for(config, DATA_ROOT), log=prefixed,
+                token_file=channels.token_file(name)).run(count=args.count, dry_run=args.dry_run)
+        except Exception as exc:
+            prefixed(f"Stopped: {type(exc).__name__}: {exc}")
+            prefixed(traceback.format_exc())
+    return results
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="shorts_builder daily",
-                                     description="Daily Top 5 Shorts autopilot.")
+                                     description="Daily Shorts autopilot for every channel.")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("init", help="write automation.json with default settings")
+    channel_help = "an extra channel (see `daily channels`); default: the main Top 5 channel"
+    init = sub.add_parser("init", help="write automation.json (or a channel's settings) to edit")
+    init.add_argument("--channel", help=channel_help)
     auth = sub.add_parser("auth", help="sign in to YouTube and save the token")
     auth.add_argument("--client", help="Google OAuth Desktop client JSON")
-    run = sub.add_parser("run", help="make (and upload) today's Shorts")
+    auth.add_argument("--channel", help=channel_help)
+    run = sub.add_parser("run", help="make (and upload) today's Shorts for every channel")
     run.add_argument("--count", type=int, help="override videos_per_day")
     run.add_argument("--dry-run", action="store_true", help="only list what would be tried")
     run.add_argument("--no-upload", action="store_true", help="render but keep them queued")
+    only = run.add_mutually_exclusive_group()
+    only.add_argument("--channel", help="run only this extra channel")
+    only.add_argument("--main", action="store_true", help="run only the main Top 5 channel")
     install = sub.add_parser("install", help="create the Windows daily scheduled task")
     install.add_argument("--time", default="10:00", help="local time, HH:MM (default 10:00)")
     sub.add_parser("uninstall", help="remove the scheduled task")
-    sub.add_parser("status", help="show recent results")
-    sub.add_parser("whoami", help="show which YouTube channel uploads go to")
+    status = sub.add_parser("status", help="show recent results")
+    status.add_argument("--channel", help=channel_help)
+    whoami = sub.add_parser("whoami", help="show which YouTube channel uploads go to")
+    whoami.add_argument("--channel", help=channel_help)
+    sub.add_parser("channels", help="list the channels, their niche and sign-in state")
     args = parser.parse_args(argv)
 
+    from . import channels
+    name = channels.resolve(args.channel) if getattr(args, "channel", None) else None
+
     if args.command == "init":
+        if name:
+            path, created = channels.write_config(name, DEFAULT_CONFIG)
+            print(("Wrote " if created else "Already exists: ") + str(path))
+            return 0
         created = write_default_config()
         print(("Wrote " if created else "Already exists: ") + str(CONFIG_FILE))
         return 0
     if args.command == "auth":
-        config = load_config()
+        config = channels.load_config(name, DEFAULT_CONFIG) if name else load_config()
         client = args.client or config.get("client_secret_file") or publishing.DEFAULT_CLIENT_FILE
+        if name:
+            return _auth_channel(name, client)
         credentials = publishing.get_credentials(client, interactive=True)
         print(f"Signed in. Token saved to {publishing.TOKEN_FILE}")
         title = publishing.channel_title(credentials)
@@ -566,44 +677,47 @@ def main(argv=None):
               "Could not read the channel name; check YouTube Studio after the first upload.")
         return 0
     if args.command == "install":
-        name = install_task(args.time)
-        print(f"Scheduled task '{name}' runs every day at {args.time}.")
+        task = install_task(args.time)
+        print(f"Scheduled task '{task}' runs every channel every day at {args.time}.")
         return 0
     if args.command == "uninstall":
         uninstall_task()
         print("Scheduled task removed.")
         return 0
     if args.command == "whoami":
-        credentials = publishing.get_credentials(interactive=False)
+        token = channels.token_file(name) if name else publishing.TOKEN_FILE
+        credentials = publishing.get_credentials(token_file=token, interactive=False)
         print(publishing.channel_title(credentials) or "Unknown (sign in again with `daily auth`)")
         return 0
     if args.command == "status":
-        history = History()
-        counts = {}
-        for entry in history.videos.values():
-            counts[entry.get("status")] = counts.get(entry.get("status"), 0) + 1
-        print("Totals:", ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "nothing yet")
-        recent = sorted(history.videos.items(), key=lambda kv: kv[1].get("updated", ""))[-15:]
-        for vid, e in recent:
-            print(f"{e.get('updated', '')}  {e.get('status', ''):<16} {e.get('title', vid)[:60]}"
-                  f"  {e.get('youtube_url', '')}")
+        _status(History(channels.history_file(name)) if name else History())
+        return 0
+    if args.command == "channels":
+        main_config = load_config()
+        print(f"{MAIN_CHANNEL:<26} {'top5':<20} {main_config['videos_per_day']}/day  "
+              f"{'signed in' if publishing.TOKEN_FILE.is_file() else 'NOT signed in'}")
+        for extra in channels.known_channels():
+            config = channels.load_config(extra, DEFAULT_CONFIG)
+            state = "signed in" if channels.signed_in(extra) else "NOT signed in"
+            if config.get("enabled") is False:
+                state += ", turned off"
+            layout = config.get("format", "top5")
+            if layout == "split":
+                layout += f" + {config.get('animation', 'ring_escape')}"
+            print(f"{extra:<26} {layout:<20} {config['videos_per_day']}/day  {state}")
         return 0
 
     hide_console_windows()
     log, log_path = _file_logger()
-    config = load_config()
-    if args.no_upload:
-        config["upload"] = False
     try:
         with _Lock():
             log(f"Daily run started (log: {log_path})")
-            Runner(config, log=log).run(count=args.count, dry_run=args.dry_run)
+            run_all(args, log)
     except Exception as exc:
         log(f"Daily run stopped: {type(exc).__name__}: {exc}")
         log(traceback.format_exc())
         return 1
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
