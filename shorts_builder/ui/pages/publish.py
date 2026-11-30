@@ -3,6 +3,8 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
+from ...config import OUTPUT_DIRECTORY
+from ...services.publishing import PRIVATE_DIRECTORY
 from ..theme import BG, SUBTLE, TEXT, MUTED, ACCENT, ACCENT_HOVER, BORDER
 
 class PublishPage:
@@ -64,13 +66,18 @@ class PublishPage:
                     width=200).pack(anchor="w", padx=24, pady=(0, 24))
 
     def select_upload_file(self):
-        filename = filedialog.askopenfilename(filetypes=[("MP4 videos", "*.mp4")])
+        start = (Path(self.exported_video).parent if self.exported_video
+                 else OUTPUT_DIRECTORY)
+        filename = filedialog.askopenfilename(filetypes=[("MP4 videos", "*.mp4")],
+                                              initialdir=str(start) if Path(start).is_dir() else None)
         if filename:
             self.exported_video = Path(filename)
             self.show_page("Publish")
 
     def choose_client(self):
-        path = filedialog.askopenfilename(filetypes=[("JSON files", "*.json")])
+        path = filedialog.askopenfilename(
+            filetypes=[("JSON files", "*.json")],
+            initialdir=str(PRIVATE_DIRECTORY) if PRIVATE_DIRECTORY.is_dir() else None)
         if path:
             self.client_file = path
             self.show_page("Publish")
