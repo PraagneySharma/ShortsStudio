@@ -73,6 +73,22 @@ class DiscoveryTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_search_results_keep_only_videos(self):
+        info = {"entries": [{"id": "dQw4w9WgXcQ", "title": "a video"},
+                            {"id": "UCGmOuk25_FgwkH2HRAJIfqQ", "title": "xQc Clips",
+                             "ie_key": "YoutubeTab"},
+                            {"id": "PLabcdefghijklmnop", "title": "a playlist"}]}
+
+        class FakeDL:
+            def __init__(self, options): pass
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+            def extract_info(self, target, download): return info
+        fake = SimpleNamespace(YoutubeDL=FakeDL)
+        with unittest.mock.patch.dict("sys.modules", {"yt_dlp": fake}):
+            entries = daily._flat_entries("ytsearch3:xqc", 3)
+        self.assertEqual([e["id"] for e in entries], ["dQw4w9WgXcQ"])
+
     def test_source_targets(self):
         self.assertEqual(daily._source_target({"channel": "@StableRonaldo"}),
                          ("https://www.youtube.com/@StableRonaldo/videos", 30))

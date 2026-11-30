@@ -135,7 +135,9 @@ def _flat_entries(target, limit):
     with yt_dlp.YoutubeDL(options) as dl:
         info = dl.extract_info(target, download=False) or {}
     owner = info.get("channel") or info.get("uploader")
-    entries = [e for e in info.get("entries") or [] if e and e.get("id")]
+    # Searches can return channels and playlists too; keep only videos (11-character IDs).
+    entries = [e for e in info.get("entries") or []
+               if e and len(str(e.get("id") or "")) == 11 and e.get("ie_key") != "YoutubeTab"]
     for e in entries:
         if owner and not (e.get("channel") or e.get("uploader")):
             e["channel"] = owner
