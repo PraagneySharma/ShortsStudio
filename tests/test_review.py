@@ -167,7 +167,7 @@ class AnalysisTests(unittest.TestCase):
     def test_retention_by_clip(self):
         rows = self.rows(channel(3, 3))
         drops = review.retention_by_clip(rows)
-        self.assertEqual([d[1] for d in drops], list(review.PLAY_ORDER))
+        self.assertEqual([d[1] for d in drops], [f"#{r}" for r in review.PLAY_ORDER])
         self.assertTrue(all(0 <= d[2] <= 1 for d in drops))
         self.assertAlmostEqual(review.watch_at([(0, 1.0), (1, 0.0)], 0.25), 0.75)
 
@@ -220,6 +220,30 @@ class FeedbackTests(unittest.TestCase):
             self.assertEqual(found[0]["id"], "g0")
 
 
+class ChannelTests(unittest.TestCase):
+    def test_one_clip_formats_test_their_own_lengths_and_use_titles_as_hooks(self):
+        self.assertEqual(review.clip_arms("speech"), (30, 42, 55))
+        self.assertEqual(review.choose_clip_seconds({}, [], arms=review.clip_arms("split")), 15)
+        row = {"layout": "speech", "title": "Discipline Is EVERYTHING", "captions": [""]}
+        self.assertEqual(review.first_hook(row), "Discipline Is EVERYTHING")
+        self.assertEqual(review.clip_edges({"layout": "split", "clips": []})[0], 0.2)
+
+    def test_extra_channel_review_uses_its_own_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            history, client = make_history(tmp, channel(6, 6))
+            for e in history.videos.values():
+                e["uploaded_at"] = datetime.now().isoformat()
+            path = review.run_review(history, client=client, log=lambda m: None,
+                                     learned_file=tmp / "core_learned.json",
+                                     report_dir=tmp / "reports", snapshot_dir=tmp / "snap",
+                                     today=TODAY, use_ai=False, channel="Core_P", layout="split")
+            self.assertEqual(path.name, "weekly_review_2026-12-07_Core_P.md")
+            self.assertIn("Weekly review of Core_P", path.read_text())
+        self.assertTrue(str(review.learned_path("Core_P")).endswith(
+            str(Path("channels") / "Core_P" / "learned.json")))
+
+
 class EndToEndTests(unittest.TestCase):
     def test_run_review_writes_report_learned_and_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -263,7 +287,7 @@ class EndToEndTests(unittest.TestCase):
             self.assertIn(workflow.plans[0]["clip_seconds"], review.CLIP_ARMS)
             made = history.videos["v1"]
             self.assertEqual((made["creator"], made["kind"], made["source"]),
-                             (None, None, "search:x"))
+                             ("X", None, "search:x"))  # the searched name
             self.assertEqual(len(made["clips"]), 5)
             self.assertEqual(made["captions"][0], "Hook 1")
 

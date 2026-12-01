@@ -9,8 +9,10 @@ The daily run also does this by itself once a week. It
    and the retention curve),
 2. compares winners and losers by creator, source, title word, hook,
    clip length, Short length and clip choice,
-3. writes `reports/weekly_review_YYYY-MM-DD.md`, and
-4. saves what it learned to `.private/learned.json`, which the daily run
+3. writes `reports/weekly_review_YYYY-MM-DD.md` (`..._<Channel>.md` for an
+   extra channel), and
+4. saves what it learned to `.private/learned.json` (each extra channel has
+   its own in `.private/channels/<Name>/`), which the daily run
    reads: better sources get more slots, weaker ones fewer (never zero, so
    they can recover), clip length is tested as an experiment and the winner
    gets most Shorts, and the caption writer is shown the hooks and title
@@ -46,6 +48,8 @@ MIN_WEIGHT, MAX_WEIGHT = 0.4, 2.5
 
 # Clip length experiment (seconds per clip; a Short is five clips).
 CLIP_ARMS = (12, 18, 24)
+# One-clip formats test the length of their single clip instead.
+CLIP_ARMS_BY_LAYOUT = {"top5": CLIP_ARMS, "speech": (30, 42, 55), "split": (15, 22, 29)}
 DEFAULT_CLIP_SECONDS = 24
 EXPLOIT_SHARE = 0.6          # once a winner is clear, it gets this share of Shorts
 MIN_PER_ARM = 4
@@ -55,6 +59,18 @@ TITLE = re.compile(r"^Top 5 (?P<creator>.+?) (?P<kind>[A-Z][A-Z ]*[A-Z]) Moments
 
 
 # ------------------------------------------------------------------ learned
+def clip_arms(layout="top5"):
+    return CLIP_ARMS_BY_LAYOUT.get((layout or "top5").lower(), CLIP_ARMS)
+
+
+def learned_path(channel=None):
+    """learned.json of the main channel (None) or of an extra channel."""
+    if not channel:
+        return LEARNED_FILE
+    from . import channels
+    return channels.private_folder(channel) / "learned.json"
+
+
 def load_learned(path=LEARNED_FILE):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -96,7 +112,7 @@ def source_weight(learned, label):
     return float((learned.get("source_weights") or {}).get(label, 1.0))
 
 
-def choose_clip_seconds(learned, recent_arms, rng=None):
+def choose_clip_seconds(learned, recent_arms, rng=None, arms=CLIP_ARMS):
     """Clip length for the next Short.
 
     Until the review has picked a winner, lengths take turns so each gets a
@@ -104,17 +120,18 @@ def choose_clip_seconds(learned, recent_arms, rng=None):
     getting a few, in case the audience changes.
     """
     rng = rng or random.Random()
-    counts = {arm: 0 for arm in CLIP_ARMS}
+    arms = tuple(arms)
+    counts = {arm: 0 for arm in arms}
     for arm in recent_arms:
         if arm in counts:
             counts[arm] += 1
     best = (learned.get("clip_seconds") or {}).get("best")
-    least_used = lambda arms: min(arms, key=lambda a: (counts[a], CLIP_ARMS.index(a)))
-    if best in CLIP_ARMS:
+    least_used = lambda pool: min(pool, key=lambda a: (counts[a], arms.index(a)))
+    if best in arms:
         if rng.random() < EXPLOIT_SHARE:
             return best
-        return least_used([a for a in CLIP_ARMS if a != best])
-    return least_used(list(CLIP_ARMS))
+        return least_used([a for a in arms if a != best])
+    return least_used(list(arms))
 
 
 def caption_guidance(learned):
@@ -129,10 +146,10 @@ def caption_guidance(learned):
                      + ". Avoid them unless nothing else fits.")
     hooks = learned.get("hooks") or {}
     if hooks.get("best"):
-        lines.append("Hooks from our best Shorts (match their energy, don't copy them): "
+        lines.append("Hooks/titles from our best Shorts (match their energy, don't copy them): "
                      + " | ".join(hooks["best"]))
     if hooks.get("worst"):
-        lines.append("Hooks from our weakest Shorts (avoid this style): "
+        lines.append("Hooks/titles from our weakest Shorts (avoid this style): "
                      + " | ".join(hooks["worst"]))
     for note in learned.get("caption_notes") or []:
         lines.append(note)
@@ -163,7 +180,11 @@ def captions_of(entry):
 
 
 def first_hook(row):
-    """The caption on the first clip viewers see (rank 3 plays first)."""
+    """The caption on the first clip viewers see (rank 3 plays first).
+
+    One-clip formats have no clip captions: their title is the hook."""
+    if row.get("layout", "top5") != "top5":
+        return row["title"] or None
     caps = row["captions"]
     index = PLAY_ORDER[0] - 1
     return caps[index] if len(caps) > index else (caps[0] if caps else None)
@@ -181,16 +202,16 @@ def length_bucket(seconds):
     return "over 130s"
 
 
-def _clip_arm(entry, length):
+def _clip_arm(entry, length, layout="top5"):
     if entry.get("clip_seconds"):
         return int(entry["clip_seconds"])
     if length:
-        per = length / 5
-        return min(CLIP_ARMS, key=lambda a: abs(a - per))
+        per = length / 5 if layout == "top5" else length
+        return min(clip_arms(layout), key=lambda a: abs(a - per))
     return None
 
 
-def build_rows(history_videos, stats):
+def build_rows(history_videos, stats, layout="top5"):
     """One row per uploaded Short: what we chose, and how it did."""
     rows, names = [], {}
     for source_id, entry in history_videos.items():
@@ -232,7 +253,7 @@ def build_rows(history_videos, stats):
             "source_channel": channel,
             "captions": captions_of(entry),
             "length": length, "length_bucket": length_bucket(length),
-            "clip_seconds": _clip_arm(entry, length),
+            "clip_seconds": _clip_arm(entry, length, layout), "layout": layout,
             "clips": clips, "avg_heat": statistics.mean(heats) if heats else None,
             "hour": hour, "age_days": info.get("age_days"), "privacy": info.get("privacy"),
             "scheduled_for": info.get("scheduled_for"),
@@ -306,7 +327,11 @@ def watch_at(curve, fraction):
 
 
 def clip_edges(row):
-    """Fractions of the Short where each clip (in play order) ends."""
+    """Fractions of the Short where each clip (in play order) ends.
+
+    One-clip formats are split into fifths instead."""
+    if row.get("layout", "top5") != "top5":
+        return [0.2, 0.4, 0.6, 0.8, 1.0]
     seconds = {c.get("rank"): c.get("seconds") for c in row["clips"]}
     if all(seconds.get(r) for r in PLAY_ORDER):
         lengths = [seconds[r] for r in PLAY_ORDER]
@@ -323,7 +348,8 @@ def clip_edges(row):
 def retention_by_clip(rows):
     """Average share still watching at the end of each clip, in play order.
 
-    Returns [(position, rank, share_still_watching, drop_during_this_clip)].
+    Returns [(position, label, share_still_watching, drop_during_this_part)],
+    label being the rank shown ("#3") or, for one-clip formats, "0-20%".
     """
     with_curve = [r for r in rows if r["retention"]]
     if not with_curve:
@@ -337,7 +363,9 @@ def retention_by_clip(rows):
             starts.append(watch_at(r["retention"], start + 0.005))
             ends.append(watch_at(r["retention"], edges[position] - 0.005))
         s, e = statistics.mean(starts), statistics.mean(ends)
-        out.append((position + 1, rank, e, s - e))
+        one_clip = with_curve[0].get("layout", "top5") != "top5"
+        label = f"{position * 20}-{position * 20 + 20}%" if one_clip else f"#{rank}"
+        out.append((position + 1, label, e, s - e))
     return out
 
 
@@ -356,7 +384,7 @@ def _clear_winner(table, min_n):
     return best["value"] if best["lift"] >= second["lift"] * 1.15 else None
 
 
-def learn(rows, previous=None):
+def learn(rows, previous=None, arms=CLIP_ARMS):
     """What the daily run should change, from the judged Shorts."""
     previous = previous or {}
     learned = {"reviewed_at": datetime.now().isoformat(timespec="seconds"),
@@ -380,18 +408,18 @@ def learn(rows, previous=None):
     quarter = max(1, len(ordered) // 4)
     pick = lambda group: [h for h in (first_hook(r) for r in group) if h][:6]
     learned["hooks"] = {"best": pick(ordered[:quarter]), "worst": pick(ordered[-quarter:])}
-    arms = compare([r for r in rows if r["clip_seconds"] in CLIP_ARMS], "clip_seconds")
+    tested = compare([r for r in rows if r["clip_seconds"] in arms], "clip_seconds")
     learned["clip_seconds"] = {
         "arms": {str(t["value"]): {"n": t["n"], "lift": round(t["lift"], 2),
-                                   "median_views": t["median_views"]} for t in arms},
-        "best": _clear_winner(arms, MIN_PER_ARM),
+                                   "median_views": t["median_views"]} for t in tested},
+        "best": _clear_winner(tested, MIN_PER_ARM),
     }
     notes = []
     drops = retention_by_clip(rows)
     if drops:
         worst = max(drops, key=lambda d: d[3])
         if worst[0] == 1 and worst[3] > 0.25:
-            notes.append("Most viewers leave during the first clip. The first clip's hook "
+            notes.append("Most viewers leave in the first part. The opening hook "
                          "must make the payoff feel close: name what is about to happen.")
     learned["caption_notes"] = notes
     learned["applied"] = True
@@ -509,13 +537,16 @@ def ai_read(rows, facts, key=None, request_fn=None):
     return None
 
 
-def write_report(rows, all_rows, learned, warning=None, ai_text_block=None, today=None):
+def write_report(rows, all_rows, learned, warning=None, ai_text_block=None, today=None,
+                 layout="top5", channel=None):
     today = today or datetime.now().date()
+    arms = clip_arms(layout)
+    per = "s per clip" if layout == "top5" else "s clips"
     ordered = sorted(rows, key=score, reverse=True)
     quarter = max(1, len(ordered) // 4) if ordered else 0
     young = [r for r in all_rows if r not in rows]
     total = sum(r["views"] for r in rows)
-    parts = [f"# Weekly review, {today:%d %B %Y}", ""]
+    parts = [f"# Weekly review{' of ' + channel if channel else ''}, {today:%d %B %Y}", ""]
     if warning:
         parts += [f"> **Limited numbers:** {warning}", ""]
     locked = [r for r in all_rows if r["privacy"] == "private" and not r["scheduled_for"]]
@@ -542,9 +573,9 @@ def write_report(rows, all_rows, learned, warning=None, ai_text_block=None, toda
         parts += ["## Where viewers leave", ""]
         drops = retention_by_clip(rows)
         if drops:
-            parts += ["| Clip (play order) | Rank shown | Still watching at its end | Lost during it |",
+            parts += ["| Part (play order) | Shows | Still watching at its end | Lost during it |",
                       "|---:|---:|---:|---:|"]
-            parts += [f"| {p} | #{rank} | {_pct(left)} | {_pct(lost)} |" for p, rank, left, lost in drops]
+            parts += [f"| {p} | {label} | {_pct(left)} | {_pct(lost)} |" for p, label, left, lost in drops]
         else:
             parts += ["Retention curves need the analytics permission (see the note above)."]
         parts += ["", "## Hooks", ""]
@@ -563,7 +594,7 @@ def write_report(rows, all_rows, learned, warning=None, ai_text_block=None, toda
     if not learned.get("applied"):
         parts += [f"Nothing yet: changes start once {MIN_JUDGED} Shorts are {MIN_AGE_DAYS}+ days "
                   f"old ({len(rows)} so far). Meanwhile clip lengths take turns "
-                  f"({', '.join(str(a) for a in CLIP_ARMS)}s per clip) so the next review "
+                  f"({', '.join(str(a) for a in arms)}{per}) so the next review "
                   "can tell which length works.", ""]
     else:
         weights = learned.get("source_weights") or {}
@@ -587,11 +618,19 @@ def write_report(rows, all_rows, learned, warning=None, ai_text_block=None, toda
 
 
 # ------------------------------------------------------------------ run
-def run_review(history, *, client=None, log=print, learned_file=LEARNED_FILE,
-               report_dir=REPORT_DIRECTORY, snapshot_dir=SNAPSHOT_DIRECTORY,
-               today=None, use_ai=True):
-    """Fetch numbers, write the report, update learned.json. Returns the report path."""
+def run_review(history, *, client=None, log=print, learned_file=None,
+               report_dir=REPORT_DIRECTORY, snapshot_dir=None,
+               today=None, use_ai=True, channel=None, token_file=None, layout="top5"):
+    """Fetch numbers, write the report, update learned.json. Returns the report path.
+
+    `channel` is an extra channel's name (None = the main channel); its own
+    sign-in (`token_file`), learned.json and report name are used.
+    """
     from ..services import analytics, publishing
+    layout = (layout or "top5").lower()
+    learned_file = learned_file or learned_path(channel)
+    if snapshot_dir is None:
+        snapshot_dir = SNAPSHOT_DIRECTORY / channel if channel else SNAPSHOT_DIRECTORY
     today = today or datetime.now(timezone.utc).date()
     cutoff = (datetime.now() - timedelta(days=LOOKBACK_DAYS)).isoformat()
     entries = {}
@@ -601,20 +640,21 @@ def run_review(history, *, client=None, log=print, learned_file=LEARNED_FILE,
             if vid:
                 entries[vid] = entry
     if client is None:
-        client = analytics.Client(publishing.get_credentials(interactive=False))
+        extra = {"token_file": token_file} if token_file else {}
+        client = analytics.Client(publishing.get_credentials(interactive=False, **extra))
     log(f"Weekly review: reading numbers for {len(entries)} Short(s)")
     stats, warning = analytics.collect(entries, client, today=today, log=log)
     recent = {k: e for k, e in history.videos.items()
               if analytics.video_id(e.get("youtube_url")) in entries}
-    all_rows = build_rows(recent, stats)
+    all_rows = build_rows(recent, stats, layout)
     rows = judged(all_rows)
     previous = load_learned(learned_file)
-    learned = learn(rows, previous)
+    learned = learn(rows, previous, clip_arms(layout))
     ai_block = ai_read(rows, findings(rows)) if use_ai and len(rows) >= 4 else None
-    report = write_report(rows, all_rows, learned, warning, ai_block, today)
+    report = write_report(rows, all_rows, learned, warning, ai_block, today, layout, channel)
     report_dir, snapshot_dir = Path(report_dir), Path(snapshot_dir)
     report_dir.mkdir(parents=True, exist_ok=True)
-    path = report_dir / f"weekly_review_{today:%Y-%m-%d}.md"
+    path = report_dir / f"weekly_review_{today:%Y-%m-%d}{'_' + channel if channel else ''}.md"
     path.write_text(report, encoding="utf-8")
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     (snapshot_dir / f"stats_{today:%Y%m%d}.json").write_text(

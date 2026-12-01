@@ -71,7 +71,9 @@ class Studio(DiscoverPage, AutoPage, ReviewPage, CreatePage, PublishPage, ctk.CT
         self.exported_video = None
         self.query_text = ""
         self.topic = "Top 5 Funniest Moments"
-        self.client_file = ""
+        # The OAuth client the daily autopilot already uses, so Publish needs no browsing.
+        from ..services.publishing import DEFAULT_CLIENT_FILE
+        self.client_file = str(DEFAULT_CLIENT_FILE) if DEFAULT_CLIENT_FILE.is_file() else ""
         self.upload_title = ""
         self.description = ""
         self.privacy = "private"

@@ -92,9 +92,18 @@ the plan.
 `"weekly_review": {"enabled": false}` turns it off; `"learn": false` keeps
 the report but changes nothing.
 
-**One-time step after updating:** run `py -3.13 -m shorts_builder daily auth`
-again and allow every permission, so the sign-in includes read-only YouTube
-Analytics. Until then the review only sees public view and like counts.
+**Every channel is reviewed on its own**: its own report
+(`reports\weekly_review_YYYY-MM-DD_<Name>.md` for extra channels), its own
+`learned.json` and its own sign-in. The speech and split-screen channels test
+the length of their single clip (30/42/55s and 15/22/29s) and their AI title
+writer gets the same lessons.
+
+**One-time step after updating:** enable **YouTube Analytics API** in the
+Google Cloud console (APIs & Services > Library), then run
+`py -3.13 -m shorts_builder daily auth --all`. It signs every channel in again
+one after another; for each one pick that channel and tick every permission,
+so the sign-in includes read-only YouTube Analytics. A channel that isn't
+signed in again only gets public view and like counts in its review.
 
 ## How a run works
 
@@ -110,6 +119,67 @@ Analytics. Until then the review only sees public view and like counts.
 Logs: `.private\logs\daily_YYYYMMDD.log`. The task runs while you are signed
 in to Windows, wakes the PC from sleep, and starts as soon as possible if the
 PC was off at the scheduled time.
+
+## More channels on the same Google account
+
+Besides the Top 5 channel, the run also posts to three extra channels, each
+with its own niche. They use the same Google Cloud app, but each has its **own
+sign-in, settings and history**, so nothing gets mixed up.
+
+| Channel | What it posts | Format |
+|---|---|---|
+| `PhilosophicalFreeSpeech` | Motivational and philosophical speech clips (David Goggins, Jocko Willink, Jordan Peterson, Alan Watts, Eric Thomas, Ryan Holiday) | `speech`: the most replayed 25–58 s of the talk, cut on sentence ends, with a hook title, the speaker's name and word-by-word captions |
+| `Core_P` | Funny streamer and podcast moments | `split`: the moment on top, our own **escape-the-rings** animation below (a ball bouncing in spinning rings, escaping through the gaps) |
+| `Core_A` | Sports and gaming fails and clutch plays | `split`: the moment on top, our own **marble race** animation below (six marbles race down a peg board, the winners are tallied) |
+
+The animations are drawn by code (`shorts_builder/rendering/sims.py`) with
+their own bounce sounds, so none of them comes from a game or another video.
+Andrew Tate is left out of the speech channel on purpose: YouTube banned him,
+and reuploads of his content get strikes.
+
+**Sign in each channel once.** Google shows the account picker and then the
+channel picker every time. Pick the matching channel (brand account):
+
+```powershell
+py -3.13 -m shorts_builder daily auth --channel PhilosophicalFreeSpeech
+py -3.13 -m shorts_builder daily auth --channel Core_P
+py -3.13 -m shorts_builder daily auth --channel Core_A
+py -3.13 -m shorts_builder daily channels      # who is signed in, format, Shorts per day
+```
+
+If the sign-in lands on a channel with a different name, it asks before
+keeping it. A channel that is not signed in is skipped (the log says so),
+so you can add them one at a time.
+
+The scheduled task needs no change: `daily run` does the Top 5 channel and then
+every signed-in extra channel. To try one channel without uploading:
+`daily run --channel Core_P --no-upload --count 1`. `--main` runs only the
+Top 5 channel.
+
+**Settings per channel.** Each channel starts with 2 Shorts a day, posted
+3 hours apart (`publish_interval_minutes: 180`). To change its sources,
+count or anything else in the table above, run `daily init --channel Core_P`
+and edit `channels\Core_P.json`. Extra keys:
+
+| Key | Meaning |
+|---|---|
+| `format` | `top5`, `speech` or `split` |
+| `animation` | For `split`: `ring_escape` or `marble_race` |
+| `sources[].name` | For `speech`: the speaker name shown on screen |
+| `enabled` | `false` skips the channel |
+
+To add another channel, create `channels\<Name>.json` with at least
+`format` and `sources`, then `daily auth --channel <Name>`.
+
+Files: `channels\<Name>.json` (settings), `.private\channels\<Name>\youtube_token.json`
+(sign-in) and `.private\channels\<Name>\automation_history.json`.
+
+**Quota is shared.** All channels use the same Google Cloud project, so
+together they get about 6 uploads a day (see below). Either lower
+`videos_per_day` so the total fits, request more quota, or give a channel its
+own Google Cloud project: create a second Desktop OAuth client there, set
+`client_secret_file` in that channel's JSON to it and sign the channel in
+again.
 
 ## YouTube limits to know about
 

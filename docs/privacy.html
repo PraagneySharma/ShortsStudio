@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShortsStudio Privacy Policy</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #1f2328; background: #fff;
+         max-width: 820px; margin: 0 auto; padding: 0 20px 40px; line-height: 1.6; font-size: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 18px 0; border-bottom: 1px solid #d0d7de; margin-bottom: 28px; flex-wrap: wrap; gap: 10px; }
+  header .brand { font-weight: 700; font-size: 20px; color: #1f2328; text-decoration: none; }
+  nav a { margin-left: 18px; color: #0969da; text-decoration: none; font-weight: 600; }
+  h1 { font-size: 30px; margin-bottom: 4px; }
+  h2 { font-size: 21px; margin-top: 34px; border-bottom: 1px solid #d0d7de; padding-bottom: 6px; }
+  .meta { color: #59636e; margin-top: 0; }
+  .box { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 8px; padding: 14px 18px; }
+  .yt { display: inline-flex; align-items: center; gap: 10px; border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 16px; font-weight: 600; }
+  footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid #d0d7de; color: #59636e; font-size: 14px; }
+  footer a { color: #0969da; margin-right: 16px; }
+  code { background: #f6f8fa; padding: 1px 5px; border-radius: 4px; font-size: 14px; }
+  a { color: #0969da; }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="index.html">ShortsStudio</a>
+  <nav><a href="index.html">Home</a><a href="privacy.html">Privacy Policy</a><a href="terms.html">Terms of Service</a></nav>
+</header>
+<h1>ShortsStudio Privacy Policy</h1>
+<p class="meta">Effective date: November 30, 2026 · Applies to the ShortsStudio desktop application (Google Cloud project 1044641224244)</p>
+
+<div class="box">
+<strong>Summary.</strong> ShortsStudio is a personal desktop application run by its developer on their own computer to create
+YouTube Shorts, upload them to the developer's own YouTube channels, and read those channels' performance statistics.
+It uses YouTube API Services. All data it obtains is stored only on that computer. There is no ShortsStudio server,
+no user accounts, no advertising, and no data is sold.
+</div>
+
+<h2>1. YouTube API Services</h2>
+<p>ShortsStudio uses <strong>YouTube API Services</strong> (the YouTube Data API v3 and the YouTube Analytics API).
+By using ShortsStudio, you agree to be bound by the
+<a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>.</p>
+<p>ShortsStudio's use of information received from Google APIs is also governed by the
+<a href="http://www.google.com/policies/privacy">Google Privacy Policy</a> (<a href="https://policies.google.com/privacy">https://policies.google.com/privacy</a>).</p>
+
+<h2>2. Information ShortsStudio accesses</h2>
+<p>When a channel owner signs in with Google, ShortsStudio requests these permissions (OAuth scopes):</p>
+<table>
+<tr><th>Scope</th><th>What it is used for</th></tr>
+<tr><td><code>youtube.upload</code></td><td>Uploading a finished Short, with its title, description and tags, to the signed-in channel when the owner clicks <em>Upload to YouTube</em> or has turned on the daily autopilot.</td></tr>
+<tr><td><code>youtube.readonly</code></td><td>Showing which channel the sign-in selected, and reading public statistics (views, likes, comments, length, privacy status) of the Shorts that ShortsStudio uploaded.</td></tr>
+<tr><td><code>yt-analytics.readonly</code></td><td>Reading performance metrics of those Shorts (engaged views, average view percentage and duration, subscribers gained, shares, audience retention) for a weekly performance review.</td></tr>
+</table>
+<p>ShortsStudio also searches and reads public video information (titles, channels, durations) through the YouTube Data API
+to find source material. It does not access any other Google account data, such as email, contacts, or YouTube data of other users.</p>
+
+<h2>3. How information is used</h2>
+<ul>
+<li>To upload Shorts to the owner's own channels.</li>
+<li>To record which videos have been processed and uploaded, so the same video is not uploaded twice.</li>
+<li>To produce a weekly report for the channel owner showing which Shorts performed best, so future Shorts can be improved.</li>
+</ul>
+<p>Data is never used for advertising, never sold, and never used to build profiles of YouTube viewers. ShortsStudio only receives aggregated
+metrics from the YouTube Analytics API and has no information about individual viewers.</p>
+
+<h2>4. How information is stored</h2>
+<p>All data is stored <strong>only on the channel owner's own computer</strong>, in a private local folder (<code>.private/</code>) that is excluded from source control:</p>
+<ul>
+<li><strong>OAuth tokens</strong> (<code>youtube_token.json</code>, one per channel), so scheduled uploads can run without signing in each time.</li>
+<li><strong>Upload history</strong> (<code>automation_history.json</code>): source video IDs, titles, status and the resulting YouTube URL.</li>
+<li><strong>Weekly review reports and statistics snapshots</strong> for the owner's own Shorts.</li>
+</ul>
+<p>Nothing is stored on any server operated by ShortsStudio, because none exists. Stored statistics are refreshed from the API on each weekly
+review and old snapshots are kept no longer than needed for the review, in line with the YouTube API Services Developer Policies.</p>
+
+<h2>5. Sharing of information</h2>
+<p>ShortsStudio does not share, sell or transfer YouTube API data to anyone, with one optional exception: if the owner has configured an
+OpenRouter API key, the weekly review sends a short text list of the owner's own Shorts (titles, caption hooks, and aggregate numbers such as views
+and average percentage viewed) to an AI text model through <a href="https://openrouter.ai/privacy">OpenRouter</a> to write a written summary of what worked.
+No OAuth tokens, personal information, or viewer-level data are ever sent. Without that key, nothing leaves the computer except calls to Google's own APIs.</p>
+
+<h2>6. Cookies and tracking</h2>
+<p>ShortsStudio is a desktop application. It does not place cookies, use analytics trackers, or show advertising.
+The Google sign-in page is operated by Google and is covered by the Google Privacy Policy.</p>
+
+<h2>7. Data deletion and revoking access</h2>
+<p><strong>Revoke access at any time</strong> through the Google security settings page:
+<a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a>
+(Google Account → Security → Your connections to third-party apps &amp; services → ShortsStudio → Delete all connections).
+Once access is revoked, ShortsStudio can no longer upload or read any data, and its stored token stops working.</p>
+<p><strong>Delete stored data</strong> by deleting the <code>.private/</code> folder (or individual <code>youtube_token.json</code>,
+<code>automation_history.json</code> and review files) from the ShortsStudio data folder. This removes all tokens and all YouTube API data
+held by ShortsStudio immediately and permanently. Because no copy exists anywhere else, no further request is needed.</p>
+<p>If access is revoked, any YouTube API data stored locally that is not refreshed is deleted within 30 days, as required by the
+YouTube API Services Developer Policies. You may also ask for deletion through the contact below and it will be completed within 7 days.</p>
+
+<h2>8. Security</h2>
+<p>OAuth tokens and client credentials are kept in local files that are ignored by Git and are never published. All communication with Google
+uses HTTPS.</p>
+
+<h2>9. Children</h2>
+<p>ShortsStudio is not directed to children under 13 and does not knowingly collect information from them.</p>
+
+<h2>10. Changes to this policy</h2>
+<p>Changes will be published on this page with a new effective date.</p>
+
+<h2>11. Contact</h2>
+<p>Questions or deletion requests: open an issue at
+<a href="https://github.com/PraagneySharma/ShortsStudio/issues">github.com/PraagneySharma/ShortsStudio/issues</a>
+or contact the developer through the GitHub profile <a href="https://github.com/PraagneySharma">github.com/PraagneySharma</a>.</p>
+</body>
+</html>
