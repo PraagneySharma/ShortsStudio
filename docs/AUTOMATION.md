@@ -56,6 +56,24 @@ For AI hook captions in the scheduled run, set the key for your Windows user
 once: `setx OPENROUTER_API_KEY "sk-or-..."` (open a new terminal afterwards).
 Without it the simple fallback captions are used.
 
+## Running quietly on a laptop
+
+The scheduled run never opens a browser tab or a window. It runs under
+`pythonw` with no console, hides every ffmpeg and yt-dlp window, and reuses
+the saved sign-in, refreshing it in the background. If a sign-in has lapsed
+it does not pop up a sign-in page: it still makes the Shorts, keeps them
+queued, and the log says to run `daily auth` again. They upload on the next
+run after you sign in.
+
+A browser tab only opens when you run `daily auth` yourself. To pick the
+moment, add `--no-browser`: it prints the sign-in link and you open it when
+you are ready. Publishing the app (step 3 above) makes that a one-time step
+instead of a weekly one.
+
+`daily install` refuses to schedule the task with `python.exe`, which would
+keep a terminal window open for the whole run, and asks for a python.org
+install, which includes `pythonw.exe`.
+
 ## How a run works
 
 1. Shorts rendered earlier but not yet uploaded are uploaded first.

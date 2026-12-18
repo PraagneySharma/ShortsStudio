@@ -512,8 +512,11 @@ def install_task(at="10:00"):
     project = Path(__file__).resolve().parents[2]
     python = Path(sys.executable)
     pythonw = python.with_name("pythonw.exe")
-    xml = task_xml(pythonw if pythonw.is_file() else python,
-                   "-m shorts_builder daily run", project, at)
+    if not pythonw.is_file():
+        # python.exe would keep a terminal window open for the whole run.
+        raise RuntimeError(f"pythonw.exe not found next to {python}. Install Python from "
+                           "python.org so the daily run can work without a window.")
+    xml = task_xml(pythonw, "-m shorts_builder daily run", project, at)
     PRIVATE.mkdir(parents=True, exist_ok=True)
     xml_file = PRIVATE / "daily_task.xml"
     xml_file.write_text(xml, encoding="utf-16")
@@ -560,12 +563,13 @@ def _status(history):
               f"  {e.get('youtube_url', '')}")
 
 
-def _auth_channel(name, client):
+def _auth_channel(name, client, open_browser=True):
     from . import channels
     token = channels.token_file(name)
     print(f"Signing in for {name}. In the browser, pick your Google account and then "
           f"the {name} channel (brand account).")
-    credentials = publishing.get_credentials(client, token_file=token, interactive=True)
+    credentials = publishing.get_credentials(client, token_file=token, interactive=True,
+                                             open_browser=open_browser)
     title = publishing.channel_title(credentials)
     if title and not channels.title_matches(name, title):
         print(f"That sign-in uploads to the channel '{title}', not '{name}'.")
@@ -639,6 +643,8 @@ def main(argv=None):
     auth = sub.add_parser("auth", help="sign in to YouTube and save the token")
     auth.add_argument("--client", help="Google OAuth Desktop client JSON")
     auth.add_argument("--channel", help=channel_help)
+    auth.add_argument("--no-browser", action="store_true",
+                      help="print the sign-in link instead of opening a browser tab")
     run = sub.add_parser("run", help="make (and upload) today's Shorts for every channel")
     run.add_argument("--count", type=int, help="override videos_per_day")
     run.add_argument("--dry-run", action="store_true", help="only list what would be tried")
@@ -671,8 +677,9 @@ def main(argv=None):
         config = channels.load_config(name, DEFAULT_CONFIG) if name else load_config()
         client = args.client or config.get("client_secret_file") or publishing.DEFAULT_CLIENT_FILE
         if name:
-            return _auth_channel(name, client)
-        credentials = publishing.get_credentials(client, interactive=True)
+            return _auth_channel(name, client, open_browser=not args.no_browser)
+        credentials = publishing.get_credentials(client, interactive=True,
+                                                 open_browser=not args.no_browser)
         print(f"Signed in. Token saved to {publishing.TOKEN_FILE}")
         title = publishing.channel_title(credentials)
         print(f"Uploads will go to the YouTube channel: {title}" if title else

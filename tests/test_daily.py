@@ -287,6 +287,31 @@ class TextAndTaskTests(unittest.TestCase):
             with self.assertRaises(publishing.AuthorizationRequired):
                 publishing.get_credentials(token_file=Path(tmp) / "none.json", interactive=False)
 
+    def test_scheduled_uploads_never_open_a_browser(self):
+        """The daily run passes interactive=False, so a lapsed sign-in can't pop up a tab."""
+        seen = {}
+
+        def uploader(*args, **kwargs):
+            seen.update(kwargs)
+            raise publishing.AuthorizationRequired("signed out")
+        runner = daily.Runner(config(), history=daily.History(Path(tempfile.mkdtemp()) / "h.json"),
+                              workflow=FakeWorkflow(tempfile.mkdtemp()), log=lambda m: None,
+                              uploader=uploader)
+        self.assertFalse(runner.upload("v1", {"short": "x.mp4", "upload_title": "t",
+                                              "description": "d"}))
+        self.assertIs(seen["interactive"], False)
+        self.assertIn("signed out", runner.upload_blocked)
+
+    def test_auth_no_browser_prints_link_instead_of_opening_a_tab(self):
+        with unittest.mock.patch.object(publishing, "get_credentials") as get, \
+                unittest.mock.patch.object(publishing, "channel_title", return_value="Top5_P"):
+            self.assertEqual(daily.main(["auth", "--no-browser"]), 0)
+        self.assertIs(get.call_args.kwargs["open_browser"], False)
+        with unittest.mock.patch.object(publishing, "get_credentials") as get, \
+                unittest.mock.patch.object(publishing, "channel_title", return_value="Top5_P"):
+            daily.main(["auth"])
+        self.assertIs(get.call_args.kwargs["open_browser"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

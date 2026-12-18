@@ -1,8 +1,10 @@
 """YouTube publishing adapter using Google OAuth.
 
-The first authorization opens the browser. The resulting token is saved
-under `.private/` (ignored by Git) so the daily automation can upload
-without anyone at the keyboard. Delete the token file to sign out.
+Only a sign-in (`daily auth`) ever needs a browser; with
+`open_browser=False` it prints the link instead of opening a tab. The
+resulting token is saved under `.private/` (ignored by Git) so the daily
+automation can upload in the background, refreshing it silently, without
+ever opening a browser. Delete the token file to sign out.
 """
 from datetime import timezone
 from pathlib import Path
@@ -31,8 +33,13 @@ def _save(credentials, token_file):
     token_file.write_text(credentials.to_json(), encoding="utf-8")
 
 
-def get_credentials(client_file=None, *, token_file=TOKEN_FILE, interactive=True):
-    """Return valid credentials, refreshing or re-authorizing when needed."""
+def get_credentials(client_file=None, *, token_file=TOKEN_FILE, interactive=True,
+                    open_browser=True):
+    """Return valid credentials, refreshing or re-authorizing when needed.
+
+    `interactive=False` never signs in again (raises AuthorizationRequired).
+    `open_browser=False` prints the sign-in link instead of opening a tab.
+    """
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
@@ -65,8 +72,11 @@ def get_credentials(client_file=None, *, token_file=TOKEN_FILE, interactive=True
     flow = InstalledAppFlow.from_client_secrets_file(str(client_file), SCOPES)
     # select_account makes Google show the account and channel picker every
     # time, so each channel's sign-in can pick its own brand account.
-    credentials = flow.run_local_server(port=0, open_browser=True, access_type="offline",
-                                        prompt="select_account consent")
+    credentials = flow.run_local_server(
+        port=0, open_browser=open_browser, access_type="offline",
+        prompt="select_account consent",
+        authorization_prompt_message="Open this link in your browser to sign in:\n{url}",
+        success_message="Signed in. You can close this tab.")
     _save(credentials, token_file)
     return credentials
 
