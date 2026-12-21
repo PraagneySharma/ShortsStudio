@@ -24,7 +24,10 @@ class OneClipWorkflow(StudioWorkflow):
     min_seconds = 12.0
     max_seconds = 29.0
 
-    def auto_prepare(self, url, progress=None, *, whisper_model="base", **_ignored):
+    def auto_prepare(self, url, progress=None, *, whisper_model="base", clip_seconds=None,
+                     guidance="", **_ignored):
+        """`clip_seconds` (the weekly review's length test) replaces the usual target."""
+        target = float(clip_seconds or self.target_seconds)
         info = heatmap.fetch_info(url)
         buckets = heatmap.heatmap_of(info)
         if not buckets:
@@ -34,7 +37,7 @@ class OneClipWorkflow(StudioWorkflow):
         if duration < self.min_seconds + 20:
             raise heatmap.NoHeatmapError("This video is too short for a clip. Skipped.")
         moments = heatmap.pick_moments(buckets, duration, count=1,
-                                       length=min(self.target_seconds, duration))
+                                       length=min(target, duration))
         if not moments:
             raise heatmap.NoHeatmapError("No replayed moment was found. Skipped.")
         moment = moments[0]
@@ -47,9 +50,11 @@ class OneClipWorkflow(StudioWorkflow):
             source = "Whisper (on this computer)"
             self._transcribe(moment, duration, whisper_model)
         moment.rank, moment.caption = 1, ""
-        return AutoProject(url, info.get("id") or "", info.get("title") or "Untitled",
-                           duration, [moment], [moment], transcript_source=source,
-                           channel=info.get("channel") or info.get("uploader") or "")
+        project = AutoProject(url, info.get("id") or "", info.get("title") or "Untitled",
+                              duration, [moment], [moment], transcript_source=source,
+                              channel=info.get("channel") or info.get("uploader") or "")
+        project.guidance = guidance
+        return project
 
     def _snap(self, moment, duration):
         heatmap.snap_to_speech(moment, moment.words, duration, max_len=self.max_seconds,
@@ -70,7 +75,8 @@ class OneClipWorkflow(StudioWorkflow):
         moment = project.selected[0]
         title, used = ai_text.write_single_title(
             self.kind, project.video_title, moment.text(2500),
-            name=candidate.get("name") or "", seed=project.video_id)
+            name=candidate.get("name") or "", seed=project.video_id,
+            guidance=getattr(project, "guidance", ""))
         project.model = used
         return title
 

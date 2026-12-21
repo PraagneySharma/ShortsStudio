@@ -86,7 +86,8 @@ class RunAllTests(ChannelTempDirs):
 
     def fake_runner(self, calls, broken=()):
         class Runner:
-            def __init__(self, config, history=None, workflow=None, log=print, token_file=None):
+            def __init__(self, config, history=None, workflow=None, log=print, token_file=None,
+                         **_):
                 self.config, self.workflow, self.token_file = config, workflow, token_file
 
             def run(self, count=None, dry_run=False):

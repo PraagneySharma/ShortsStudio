@@ -12,6 +12,7 @@ py -3.13 -m shorts_builder daily run --dry-run    # 3. see which videos it would
 py -3.13 -m shorts_builder daily run --no-upload --count 1   # 4. render one, check it
 py -3.13 -m shorts_builder daily install --time 10:00        # 5. run every day
 py -3.13 -m shorts_builder daily status     # what was made and uploaded
+py -3.13 -m shorts_builder daily review     # weekly review now (also runs by itself)
 ```
 
 `run_daily.bat` runs one batch by double-click. `daily uninstall` removes the
@@ -20,7 +21,9 @@ scheduled task.
 ## 1. Google sign-in (one time, about 10 minutes)
 
 1. Open <https://console.cloud.google.com/>, create a project (any name).
-2. **APIs & Services > Library**: enable **YouTube Data API v3**.
+2. **APIs & Services > Library**: enable **YouTube Data API v3** and
+   **YouTube Analytics API** (the weekly review reads retention and
+   swipe-away numbers from it).
 3. **APIs & Services > OAuth consent screen** (Google Auth Platform):
    choose **External**, fill in the app name and your email, and add
    yourself under **Test users**. Then go to **Audience** and click
@@ -55,6 +58,52 @@ scheduled task.
 For AI hook captions in the scheduled run, set the key for your Windows user
 once: `setx OPENROUTER_API_KEY "sk-or-..."` (open a new terminal afterwards).
 Without it the simple fallback captions are used.
+
+## Weekly review
+
+Once a week the daily run first looks back at every Short uploaded in the
+last 5 weeks and writes `reports\weekly_review_YYYY-MM-DD.md`:
+
+- **Winners and weakest**: each Short's views, how many viewers stayed
+  instead of swiping away (engaged views / views), average % viewed, likes
+  and subscribers, all measured over the Short's first 7 days so old and new
+  Shorts compare fairly. Shorts younger than 3 days are listed but not
+  judged.
+- **Why**: winners vs losers by creator, source, title word (FUNNIEST,
+  CRAZIEST...), opening hook, clip length, Short length, trending picks,
+  clips from the creator's own channel, and publish hour. With
+  `OPENROUTER_API_KEY` an AI adds a short read of the reasons.
+- **Where viewers leave**: the retention curve split by clip, in play order.
+
+What it learns is saved in `.private\learned.json` and used from the next
+run on. Nothing changes until 8 Shorts are old enough to judge, and small
+groups are pulled towards the channel average so one lucky Short can't swing
+the plan.
+
+- Sources whose Shorts get more views get more slots each day (up to 2.5x);
+  weaker ones get fewer (down to 0.4x, never zero, so they can recover).
+  Sources used in the last 3 days step back so every source gets turns.
+- **Clip length is an experiment.** Each Short uses 12, 18 or 24 second clips
+  (a 60, 90 or 120 second Short). They take turns until one clearly wins;
+  then it gets 60% of Shorts and the others keep being tested.
+- The caption writer is shown the title words and opening hooks of the best
+  and weakest Shorts, and told to lean towards what worked.
+
+`"weekly_review": {"enabled": false}` turns it off; `"learn": false` keeps
+the report but changes nothing.
+
+**Every channel is reviewed on its own**: its own report
+(`reports\weekly_review_YYYY-MM-DD_<Name>.md` for extra channels), its own
+`learned.json` and its own sign-in. The speech and split-screen channels test
+the length of their single clip (30/42/55s and 15/22/29s) and their AI title
+writer gets the same lessons.
+
+**One-time step after updating:** enable **YouTube Analytics API** in the
+Google Cloud console (APIs & Services > Library), then run
+`py -3.13 -m shorts_builder daily auth --all`. It signs every channel in again
+one after another; for each one pick that channel and tick every permission,
+so the sign-in includes read-only YouTube Analytics. A channel that isn't
+signed in again only gets public view and like counts in its review.
 
 ## How a run works
 
