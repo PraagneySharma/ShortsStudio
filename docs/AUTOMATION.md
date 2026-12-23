@@ -53,6 +53,8 @@ scheduled task.
 | `tags`, `description_footer` | Added to every upload |
 | `delete_source_clips` | Delete the downloaded sections after a Short renders |
 | `trending` | Each run reads Google Trends (`geo`, default US) and picks up to `max_topics` trending people, games or events (e.g. Kai Cenat, GTA 6), each with the angle most likely to get views (FUNNIEST, RAGE, CRAZIEST...). With `OPENROUTER_API_KEY` an AI picks them; otherwise a simple name check finds people. It searches YouTube for `search` (default `{name} {angle} moments`), puts those first in the queue and titles the Short "Top 5 <name> <ANGLE> Moments". Names in `watchlist` jump ahead whenever they trend. `"enabled": false` turns it off. |
+| `source_blocklist` | Videos from big rights holders (leagues, broadcasters, labels, studios) are skipped, and so is any channel whose clips already got one of our Shorts claimed. Add names under `"channels"`. `"skip_claimed_channels": false` or `"enabled": false` turns it off. |
+| `audio` | `"mode"`: `auto` replaces a clip's sound with royalty-free music when the captions mark music in it or almost nobody talks; `replace` does it for every clip; `original` never does. See *Copyright claims* below. |
 | `client_secret_file` | Another path to the OAuth client JSON |
 
 For AI hook captions in the scheduled run, set the key for your Windows user
@@ -83,8 +85,8 @@ the plan.
 - Sources whose Shorts get more views get more slots each day (up to 2.5x);
   weaker ones get fewer (down to 0.4x, never zero, so they can recover).
   Sources used in the last 3 days step back so every source gets turns.
-- **Clip length is an experiment.** Each Short uses 12, 18 or 24 second clips
-  (a 60, 90 or 120 second Short). They take turns until one clearly wins;
+- **Clip length is an experiment.** Each Short uses 10 or 14 second clips
+  (a 40 or 56 second Short). They take turns until one clearly wins;
   then it gets 60% of Shorts and the others keep being tested.
 - The caption writer is shown the title words and opening hooks of the best
   and weakest Shorts, and told to lean towards what worked.
@@ -104,6 +106,35 @@ Google Cloud console (APIs & Services > Library), then run
 one after another; for each one pick that channel and tick every permission,
 so the sign-in includes read-only YouTube Analytics. A channel that isn't
 signed in again only gets public view and like counts in its review.
+
+## Copyright claims
+
+Clip length is not what decides a claim: Content ID can match a few seconds.
+**Short length decides what a claim costs.** YouTube
+[blocks any Short over one minute worldwide](https://support.google.com/youtube/answer/15424877)
+while it has an active claim. So the daily Top 5 Shorts use four clips and stay
+under 60 seconds: they are numbered 5 to 2 and the #1 line stays empty. (The
+**Auto** page still makes five-clip Shorts.)
+
+**Royalty-free music.** Put tracks (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.flac`)
+in a `music` folder inside the Shorts Studio folder. The
+[YouTube Audio Library](https://support.google.com/youtube/answer/3376882)
+(YouTube Studio > Audio Library) is the safest source. If a track needs
+attribution, save the credit text next to it under the same name
+(`Song.mp3`, `Song.txt`) and it goes in the description. While the folder is
+empty every clip keeps its own sound. A swapped clip loses its speech too
+(the captions stay), so the speech channel is set to `original`.
+
+**Claim check.** The weekly review lists Shorts YouTube removed for copyright
+or blocked in some or all countries, and compares Shorts with and without the
+music swap. YouTube's API does not show claims that only put ads on a Short.
+Find those in YouTube Studio and record them, so their source channel is
+skipped too:
+
+```powershell
+py -3.13 -m shorts_builder daily claim https://youtube.com/shorts/VIDEO_ID
+py -3.13 -m shorts_builder daily claim --clear https://youtube.com/shorts/VIDEO_ID
+```
 
 ## How a run works
 

@@ -303,8 +303,23 @@ def parse_json3(data):
     return words
 
 
+_MUSIC_TAG = re.compile(r"\[[^\]]*m[uú][sz][^\]]*\]|[♪♫]", re.IGNORECASE)
+
+
+def parse_music(data):
+    """(start, end) seconds that YouTube's captions mark as music."""
+    spans = []
+    for event in json.loads(data).get("events") or []:
+        if any(_MUSIC_TAG.search(seg.get("utf8") or "") for seg in event.get("segs") or []):
+            start = float(event.get("tStartMs", 0)) / 1000
+            spans.append((start, start + float(event.get("dDurationMs", 0)) / 1000))
+    return spans
+
+
 def fetch_transcript(info, progress=None):
-    """Return (words, source) from YouTube captions, or ([], None) when none exist."""
+    """Return (words, source) from YouTube captions, or ([], None) when none exist.
+
+    Stretches the captions mark as music are left in `info["music_spans"]`."""
     url, automatic = _caption_track(info)
     if not url:
         return [], None
@@ -316,6 +331,7 @@ def fetch_transcript(info, progress=None):
                                "socket_timeout": 20}) as dl:
             data = dl.urlopen(url).read().decode("utf-8", "replace")
         words = parse_json3(data)
+        info["music_spans"] = parse_music(data)
     except Exception:
         return [], None
     return words, ("YouTube auto captions" if automatic else "YouTube captions")

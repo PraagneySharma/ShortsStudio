@@ -97,6 +97,9 @@ models/
 build_new/
 dist_new/
 
+# Royalty-free tracks for the daily autopilot (per computer)
+/music/
+
 # Daily autopilot settings (per computer)
 automation.json
 channels/

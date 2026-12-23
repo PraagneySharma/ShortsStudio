@@ -254,6 +254,26 @@ def _run_ffmpeg(args, duration, on_fraction):
     on_fraction(1.0)
 
 
+def clip_audio(moment, words, has_audio, index):
+    """(extra FFmpeg inputs, filter chain or None) for a clip's sound.
+
+    `index` is the number the next input gets. A clip with `music` set plays that
+    track instead of its own sound, which is then not used at all.
+    """
+    if moment.music:
+        return (["-stream_loop", "-1", "-i", str(moment.music)],
+                f"[{index}:a]atrim=duration={moment.duration:.3f},asetpts=PTS-STARTPTS,"
+                "loudnorm=I=-16:TP=-1.5,aresample=48000,aformat=channel_layouts=stereo")
+    if not has_audio:
+        return [], None
+    audio = "[0:a]aresample=48000,aformat=channel_layouts=stereo"
+    mutes = mute_intervals(words)
+    if mutes:
+        expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mutes)
+        audio += f",volume=0:eval=frame:enable='{expr}'"
+    return [], audio
+
+
 def render_clip(moment, overlay_png, work, output, encoder, on_fraction, outro_png=None):
     duration = moment.duration
     src_w, src_h, has_audio = _probe(moment.file)
@@ -281,12 +301,9 @@ def render_clip(moment, overlay_png, work, output, encoder, on_fraction, outro_p
         graph += f";[c][3:v]overlay=0:{(H - 260) // 2}:enable='gte(t,{start:.2f})'[o]"
         last = "o"
     graph += f";[{last}]format=yuv420p[v]"
-    mutes = mute_intervals(words)
-    if has_audio:
-        audio = "[0:a]aresample=48000"
-        if mutes:
-            expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mutes)
-            audio += f",volume=0:eval=frame:enable='{expr}'"
+    extra, audio = clip_audio(moment, words, has_audio, 4 if outro_png else 3)
+    args += extra
+    if audio:
         graph += f";{audio}[aout]"
         audio_map = "[aout]"
     else:
@@ -306,11 +323,13 @@ def render_short(moments, title, output_folder, progress=None, *, allow_hardware
                  workers=None):
     """Render the ranked Short and return the finished MP4 path.
 
-    `moments` must be five Moments with rank 1..5, a downloaded `file` and a `caption`.
+    `moments` are ranked 1..5, or 2..5 for a Short that never shows its #1. Each needs
+    a downloaded `file` and a `caption`.
     """
     by_rank = {m.rank: m for m in moments}
-    if sorted(by_rank) != [1, 2, 3, 4, 5]:
-        raise ValueError("Exactly five clips ranked 1 to 5 are needed.")
+    if sorted(by_rank) not in ([1, 2, 3, 4, 5], [2, 3, 4, 5]):
+        raise ValueError("Clips ranked 1 to 5, or 2 to 5, are needed.")
+    order = [rank for rank in PLAY_ORDER if rank in by_rank]
     report = progress or (lambda update: None)
     output_folder = Path(output_folder)
     output_folder.mkdir(parents=True, exist_ok=True)
@@ -320,28 +339,28 @@ def render_short(moments, title, output_folder, progress=None, *, allow_hardware
     encoder = best_encoder(allow_hardware)
     report(Progress(0.0, f"Rendering with {encoder[2]} encoder"))
     captions = {m.rank: m.caption for m in moments}
-    total = sum(by_rank[r].duration for r in PLAY_ORDER)
+    total = sum(by_rank[r].duration for r in order)
     fractions = {r: 0.0 for r in PLAY_ORDER}
     lock = threading.Lock()
 
     with tempfile.TemporaryDirectory(prefix="shorts_render_") as temp:
         temp = Path(temp)
         jobs = []
-        for position, rank in enumerate(PLAY_ORDER):
+        for position, rank in enumerate(order):
             work = temp / f"clip{position}"
             work.mkdir()
             overlay = draw_static_overlay(work / "overlay.png", title, captions,
-                                          set(PLAY_ORDER[:position + 1]))
-            outro = draw_outro(work / "outro.png") if position == len(PLAY_ORDER) - 1 else None
+                                          set(order[:position + 1]))
+            outro = draw_outro(work / "outro.png") if position == len(order) - 1 else None
             jobs.append((rank, overlay, work, temp / f"part{position}.mp4", outro))
 
         def update(rank):
             def on_fraction(value):
                 with lock:
                     fractions[rank] = value
-                    done = sum(fractions[r] * by_rank[r].duration for r in PLAY_ORDER) / total
+                    done = sum(fractions[r] * by_rank[r].duration for r in order) / total
                     finished = sum(1 for v in fractions.values() if v >= 1.0)
-                report(Progress(done * 0.97, f"Rendering clips ({finished}/5 done, {encoder[2]})"))
+                report(Progress(done * 0.97, f"Rendering clips ({finished}/{len(order)} done, {encoder[2]})"))
             return on_fraction
 
         if workers is None:
@@ -372,7 +391,7 @@ def render_short(moments, title, output_folder, progress=None, *, allow_hardware
 
     (output_folder / "short.json").write_text(json.dumps({
         "title": title,
-        "play_order": list(PLAY_ORDER),
+        "play_order": order,
         "clips": [{"rank": m.rank, "start": m.start, "end": m.end, "heat": m.heat,
                    "caption": m.caption} for m in sorted(moments, key=lambda m: m.rank)],
     }, indent=2), encoding="utf-8")

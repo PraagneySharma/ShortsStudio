@@ -20,7 +20,6 @@ from ..models import Progress
 from . import fast_render, sims
 from .encoders import best_encoder
 from .fast_render import FPS, H, W, _fit, _probe, _run_ffmpeg, title_lines
-from .profanity import mute_intervals
 
 HALF = H // 2
 
@@ -147,12 +146,9 @@ def render_split(moment, title, output_folder, progress=None, *, sim="ring_escap
                 f"[s][3:v]overlay=0:{strip_y}:eof_action=repeat,format=yuv420p[v];"
                 f"[4:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.6[ping]"
             )
-            if has_audio:
-                audio = "[0:a]aresample=48000,aformat=channel_layouts=stereo"
-                mutes = mute_intervals(words)
-                if mutes:
-                    expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mutes)
-                    audio += f",volume=0:eval=frame:enable='{expr}'"
+            extra, audio = fast_render.clip_audio(moment, words, has_audio, 5)
+            args += extra
+            if audio:
                 graph += (f";{audio}[clip];"
                           "[clip][ping]amix=inputs=2:duration=first:normalize=0[aout]")
             else:

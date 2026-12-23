@@ -34,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..config import DATA_ROOT
+from . import copyright
 
 LEARNED_FILE = DATA_ROOT / ".private" / "learned.json"
 REPORT_DIRECTORY = DATA_ROOT / "reports"
@@ -46,11 +47,12 @@ MIN_JUDGED = 8               # fewer judged Shorts than this: report only, chang
 SHRINK = 3.0                 # a group needs ~3 Shorts before its own average counts half
 MIN_WEIGHT, MAX_WEIGHT = 0.4, 2.5
 
-# Clip length experiment (seconds per clip; a Short is five clips).
-CLIP_ARMS = (12, 18, 24)
+# Clip length experiment (seconds per clip). A Top 5 Short has four clips and stays under
+# 60 seconds, because YouTube blocks longer ones worldwide when they are claimed.
+TOP5_CLIPS = 4
+CLIP_ARMS = (10, 14)
 # One-clip formats test the length of their single clip instead.
 CLIP_ARMS_BY_LAYOUT = {"top5": CLIP_ARMS, "speech": (30, 42, 55), "split": (15, 22, 29)}
-DEFAULT_CLIP_SECONDS = 24
 EXPLOIT_SHARE = 0.6          # once a winner is clear, it gets this share of Shorts
 MIN_PER_ARM = 4
 
@@ -186,8 +188,9 @@ def first_hook(row):
     if row.get("layout", "top5") != "top5":
         return row["title"] or None
     caps = row["captions"]
-    index = PLAY_ORDER[0] - 1
-    return caps[index] if len(caps) > index else (caps[0] if caps else None)
+    if len(caps) < 4:
+        return caps[0] if caps else None
+    return caps[len(caps) - 3]       # rank 3, whether the captions start at rank 1 or 2
 
 
 def length_bucket(seconds):
@@ -251,6 +254,8 @@ def build_rows(history_videos, stats, layout="top5"):
             "trending": bool(entry.get("topic")),
             "own_channel": bool(creator and _squash(creator) and _squash(creator) in _squash(channel)),
             "source_channel": channel,
+            "audio": entry.get("audio"),
+            "claim": (entry.get("claim") or {}).get("state"),
             "captions": captions_of(entry),
             "length": length, "length_bucket": length_bucket(length),
             "clip_seconds": _clip_arm(entry, length, layout), "layout": layout,
@@ -333,8 +338,9 @@ def clip_edges(row):
     if row.get("layout", "top5") != "top5":
         return [0.2, 0.4, 0.6, 0.8, 1.0]
     seconds = {c.get("rank"): c.get("seconds") for c in row["clips"]}
-    if all(seconds.get(r) for r in PLAY_ORDER):
-        lengths = [seconds[r] for r in PLAY_ORDER]
+    order = [r for r in PLAY_ORDER if seconds.get(r)]
+    if len(order) >= 4:
+        lengths = [seconds[r] for r in order]
     else:
         lengths = [1.0] * 5
     total = sum(lengths)
@@ -359,9 +365,13 @@ def retention_by_clip(rows):
         starts, ends = [], []
         for r in with_curve:
             edges = clip_edges(r)
+            if position >= len(edges):
+                continue             # four-clip Shorts have no #1
             start = edges[position - 1] if position else 0.0
             starts.append(watch_at(r["retention"], start + 0.005))
             ends.append(watch_at(r["retention"], edges[position] - 0.005))
+        if not starts:
+            continue
         s, e = statistics.mean(starts), statistics.mean(ends)
         one_clip = with_curve[0].get("layout", "top5") != "top5"
         label = f"{position * 20}-{position * 20 + 20}%" if one_clip else f"#{rank}"
@@ -590,6 +600,7 @@ def write_report(rows, all_rows, learned, warning=None, ai_text_block=None, toda
             block = _compare_table(name, compare(rows, key))
             if block:
                 parts += [block]
+    parts += copyright.report_section(all_rows)
     parts += ["## What changes in the daily run", ""]
     if not learned.get("applied"):
         parts += [f"Nothing yet: changes start once {MIN_JUDGED} Shorts are {MIN_AGE_DAYS}+ days "
@@ -646,6 +657,10 @@ def run_review(history, *, client=None, log=print, learned_file=None,
     stats, warning = analytics.collect(entries, client, today=today, log=log)
     recent = {k: e for k, e in history.videos.items()
               if analytics.video_id(e.get("youtube_url")) in entries}
+    for entry in recent.values():
+        info = stats.get(analytics.video_id(entry.get("youtube_url"))) or {}
+        if info and not info.get("missing"):
+            copyright.update_claim(entry, info, today)
     all_rows = build_rows(recent, stats, layout)
     rows = judged(all_rows)
     previous = load_learned(learned_file)
