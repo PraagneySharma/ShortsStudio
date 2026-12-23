@@ -254,6 +254,26 @@ def _run_ffmpeg(args, duration, on_fraction):
     on_fraction(1.0)
 
 
+def clip_audio(moment, words, has_audio, index):
+    """(extra FFmpeg inputs, filter chain or None) for a clip's sound.
+
+    `index` is the number the next input gets. A clip with `music` set plays that
+    track instead of its own sound, which is then not used at all.
+    """
+    if moment.music:
+        return (["-stream_loop", "-1", "-i", str(moment.music)],
+                f"[{index}:a]atrim=duration={moment.duration:.3f},asetpts=PTS-STARTPTS,"
+                "loudnorm=I=-16:TP=-1.5,aresample=48000,aformat=channel_layouts=stereo")
+    if not has_audio:
+        return [], None
+    audio = "[0:a]aresample=48000,aformat=channel_layouts=stereo"
+    mutes = mute_intervals(words)
+    if mutes:
+        expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mutes)
+        audio += f",volume=0:eval=frame:enable='{expr}'"
+    return [], audio
+
+
 def render_clip(moment, overlay_png, work, output, encoder, on_fraction, outro_png=None):
     duration = moment.duration
     src_w, src_h, has_audio = _probe(moment.file)
@@ -281,12 +301,9 @@ def render_clip(moment, overlay_png, work, output, encoder, on_fraction, outro_p
         graph += f";[c][3:v]overlay=0:{(H - 260) // 2}:enable='gte(t,{start:.2f})'[o]"
         last = "o"
     graph += f";[{last}]format=yuv420p[v]"
-    mutes = mute_intervals(words)
-    if has_audio:
-        audio = "[0:a]aresample=48000"
-        if mutes:
-            expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mutes)
-            audio += f",volume=0:eval=frame:enable='{expr}'"
+    extra, audio = clip_audio(moment, words, has_audio, 4 if outro_png else 3)
+    args += extra
+    if audio:
         graph += f";{audio}[aout]"
         audio_map = "[aout]"
     else:

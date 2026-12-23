@@ -52,7 +52,8 @@ class OneClipWorkflow(StudioWorkflow):
         moment.rank, moment.caption = 1, ""
         project = AutoProject(url, info.get("id") or "", info.get("title") or "Untitled",
                               duration, [moment], [moment], transcript_source=source,
-                              channel=info.get("channel") or info.get("uploader") or "")
+                              channel=info.get("channel") or info.get("uploader") or "",
+                              music_spans=info.get("music_spans") or [])
         project.guidance = guidance
         return project
 

@@ -31,7 +31,7 @@ from pathlib import Path
 
 from ..config import DATA_ROOT
 from ..services import publishing
-from . import review
+from . import copyright, review
 
 PRIVATE = DATA_ROOT / ".private"
 CONFIG_FILE = DATA_ROOT / "automation.json"
@@ -64,6 +64,10 @@ DEFAULT_CONFIG = {
     # Once a week the daily run reviews how the Shorts did and adjusts its choices
     # (see workflows/review.py). "learn": false writes the report but changes nothing.
     "weekly_review": {"enabled": True, "learn": True},
+    # Fewer copyright claims (see workflows/copyright.py): channels to skip, and
+    # royalty-free music instead of a clip's own sound.
+    "source_blocklist": dict(copyright.DEFAULT_BLOCKLIST),
+    "audio": dict(copyright.DEFAULT_AUDIO),
 }
 
 MAX_UPLOAD_ATTEMPTS = 3
@@ -218,7 +222,8 @@ def order_sources(sources, history, learned):
     return [(source, weight) for _, _, source, weight in rated]
 
 
-def discover(config, history, lister=None, log=print, trend_finder=None, learned=None):
+def discover(config, history, lister=None, log=print, trend_finder=None, learned=None,
+             claimed=()):
     """Candidate videos from every source, interleaved so no source dominates.
 
     Trending people come first: each round takes one video per trending person
@@ -244,7 +249,7 @@ def discover(config, history, lister=None, log=print, trend_finder=None, learned
         except Exception as exc:
             log(f"Source {source} failed: {type(exc).__name__}: {exc}")
             continue
-        found = []
+        found, blocked = [], {}
         for e in entries:
             duration = e.get("duration")
             if duration is not None and not lo <= float(duration) <= hi:
@@ -252,6 +257,11 @@ def discover(config, history, lister=None, log=print, trend_finder=None, learned
             if e.get("live_status") in ("is_live", "is_upcoming"):
                 continue
             if not history.usable(e["id"], retry):
+                continue
+            owner = e.get("channel") or e.get("uploader") or ""
+            reason = copyright.block_reason(owner, config.get("source_blocklist"), claimed)
+            if reason:
+                blocked[owner] = reason
                 continue
             found.append({"id": e["id"], "title": e.get("title") or "Untitled",
                           "channel": e.get("channel") or e.get("uploader") or "",
@@ -261,6 +271,8 @@ def discover(config, history, lister=None, log=print, trend_finder=None, learned
                           "source": review.source_label(source)})
         log(f"Source {target}: {len(found)} new of {len(entries)} listed"
             + (f" (weight {weight:.1f}x)" if weight != 1.0 else ""))
+        for owner, reason in blocked.items():
+            log(f"  skipping {owner}: {reason}")
         per_source.append([found, weight, 0.0])
     seen, ordered = set(), []
     while any(found for found, _, _ in per_source):
@@ -331,7 +343,10 @@ def upload_description(project, config):
     credit = f"Clips from \"{project.video_title}\""
     if channel:
         credit += f" by {channel}"
-    lines += ["", credit + f": {project.url}", "", config.get("description_footer") or ""]
+    lines += ["", credit + f": {project.url}"]
+    if getattr(project, "music_credit", ""):
+        lines.append(f"Music: {project.music_credit}")
+    lines += ["", config.get("description_footer") or ""]
     return "\n".join(lines).strip()
 
 
@@ -445,6 +460,8 @@ class Runner:
             elif candidate.get("name"):
                 project.title = creator_title(project.title, candidate["name"],
                                               candidate["title"])
+            audio = copyright.choose_audio(project, self.config.get("audio"), DATA_ROOT,
+                                           self.rng, self.log)
             short = self.workflow.auto_render(project)
         except NoHeatmapError as exc:
             self.history.set(vid, status="skipped", reason=str(exc)[:300])
@@ -470,7 +487,7 @@ class Runner:
             vid, status="rendered", short=str(short),
             short_title=project.title,
             # What this Short tried, for the weekly review.
-            source=candidate.get("source"), topic=candidate.get("topic"),
+            audio=audio, source=candidate.get("source"), topic=candidate.get("topic"),
             creator=creator, kind=kind, clip_seconds=plan["clip_seconds"],
             captions=[m.caption for m in ranked],
             clips=[{"rank": m.rank, "seconds": round(m.duration, 2), "heat": round(m.heat, 4)}
@@ -499,7 +516,9 @@ class Runner:
             if self.upload(vid, entry):
                 summary["uploaded"].append(vid)
 
-        candidates = discover(self.config, self.history, log=self.log, learned=self.learned)
+        histories = [self.history.videos] + copyright.load_histories(history_files())
+        candidates = discover(self.config, self.history, log=self.log, learned=self.learned,
+                              claimed=copyright.claimed_channels(histories))
         self.log(f"{len(candidates)} candidate video(s) found")
         if dry_run:
             for c in candidates[:count]:
@@ -532,6 +551,12 @@ class Runner:
 
 
 # --------------------------------------------------------------- single run
+def history_files():
+    """The main channel's history file and every extra channel's."""
+    from . import channels
+    return [HISTORY_FILE] + [channels.history_file(n) for n in channels.known_channels()]
+
+
 class _Lock:
     def __init__(self, path=LOCK_FILE, stale_hours=12):
         self.path, self.stale = Path(path), stale_hours * 3600
@@ -805,6 +830,10 @@ def main(argv=None):
     rev.add_argument("--channel", help="only this extra channel; default: every signed-in channel")
     rev.add_argument("--main", action="store_true", help="only the main Top 5 channel")
     rev.add_argument("--no-ai", action="store_true", help="skip the AI-written summary")
+    claim = sub.add_parser("claim", help="record uploads that got a copyright claim, so their "
+                                         "source channel is skipped")
+    claim.add_argument("links", nargs="+", help="links to our claimed Shorts")
+    claim.add_argument("--clear", action="store_true", help="the claim is gone; use the channel again")
     args = parser.parse_args(argv)
 
     from . import channels
@@ -852,6 +881,12 @@ def main(argv=None):
         for label, path in paths.items():
             print(f"{label}: {path}")
         return 0 if paths else 1
+    if args.command == "claim":
+        unknown = copyright.report_claims(history_files(), args.links, clear=args.clear)
+        print(f"{'Cleared' if args.clear else 'Recorded'} {len(args.links) - len(unknown)} claim(s).")
+        for link in unknown:
+            print(f"Not one of our uploads: {link}")
+        return 1 if unknown else 0
     if args.command == "status":
         _status(History(channels.history_file(name)) if name else History())
         return 0

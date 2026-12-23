@@ -34,6 +34,8 @@ class AutoProject:
     transcript_source: str | None = None
     model: str | None = None
     channel: str = ""           # YouTube channel name (uploader), "" if unknown
+    music_spans: list = field(default_factory=list)  # (start, end) the captions mark as music
+    music_credit: str = ""      # attribution for the royalty-free track, if it needs one
 
 
 def _stage(progress, lo, hi):
@@ -116,7 +118,8 @@ class StudioWorkflow:
                                            _stage(progress, 0.78, 0.8))
         project = AutoProject(url, info.get("id") or "", info.get("title") or "Untitled",
                               duration, moments, moments[:5], transcript_source=source,
-                              channel=info.get("channel") or info.get("uploader") or "")
+                              channel=info.get("channel") or info.get("uploader") or "",
+                              music_spans=info.get("music_spans") or [])
         if not words:
             project.transcript_source = "Whisper (on this computer)"
             for index, moment in enumerate(project.selected):

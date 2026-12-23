@@ -40,6 +40,7 @@ PRESETS = {
             {"search": "Ryan Holiday stoicism", "limit": 8, "name": "Ryan Holiday"},
         ],
         "trending": {"enabled": False},
+        "audio": {"mode": "original"},   # the speech is the point; never replace it
         "tags": ["shorts", "motivation", "philosophy", "mindset", "discipline"],
         "description_footer": "#shorts #motivation #mindset",
     },

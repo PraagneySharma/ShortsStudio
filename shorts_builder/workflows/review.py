@@ -34,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..config import DATA_ROOT
+from . import copyright
 
 LEARNED_FILE = DATA_ROOT / ".private" / "learned.json"
 REPORT_DIRECTORY = DATA_ROOT / "reports"
@@ -251,6 +252,8 @@ def build_rows(history_videos, stats, layout="top5"):
             "trending": bool(entry.get("topic")),
             "own_channel": bool(creator and _squash(creator) and _squash(creator) in _squash(channel)),
             "source_channel": channel,
+            "audio": entry.get("audio"),
+            "claim": (entry.get("claim") or {}).get("state"),
             "captions": captions_of(entry),
             "length": length, "length_bucket": length_bucket(length),
             "clip_seconds": _clip_arm(entry, length, layout), "layout": layout,
@@ -590,6 +593,7 @@ def write_report(rows, all_rows, learned, warning=None, ai_text_block=None, toda
             block = _compare_table(name, compare(rows, key))
             if block:
                 parts += [block]
+    parts += copyright.report_section(all_rows)
     parts += ["## What changes in the daily run", ""]
     if not learned.get("applied"):
         parts += [f"Nothing yet: changes start once {MIN_JUDGED} Shorts are {MIN_AGE_DAYS}+ days "
@@ -646,6 +650,10 @@ def run_review(history, *, client=None, log=print, learned_file=None,
     stats, warning = analytics.collect(entries, client, today=today, log=log)
     recent = {k: e for k, e in history.videos.items()
               if analytics.video_id(e.get("youtube_url")) in entries}
+    for entry in recent.values():
+        info = stats.get(analytics.video_id(entry.get("youtube_url"))) or {}
+        if info and not info.get("missing"):
+            copyright.update_claim(entry, info, today)
     all_rows = build_rows(recent, stats, layout)
     rows = judged(all_rows)
     previous = load_learned(learned_file)

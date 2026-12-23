@@ -37,6 +37,7 @@ class Moment:
     file_offset: float = 0.0        # original-video second at which `file` begins
     words: list = field(default_factory=list)  # [{start, end, text}] in original-video seconds
     caption: str = ""
+    music: Path | None = None       # royalty-free track played instead of the clip's own sound
     scene: tuple | None = None      # (start, end) of the continuous scene this clip sits in
 
     @property

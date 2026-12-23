@@ -85,11 +85,15 @@ class Client:
             for item in reply.get("items") or []:
                 stats = item.get("statistics") or {}
                 status = item.get("status") or {}
+                regions = (item.get("contentDetails") or {}).get("regionRestriction") or {}
                 found[item["id"]] = {
                     "title": (item.get("snippet") or {}).get("title"),
                     "published_at": (item.get("snippet") or {}).get("publishedAt"),
                     "privacy": status.get("privacyStatus"),
                     "scheduled_for": status.get("publishAt"),
+                    "rejection": status.get("rejectionReason"),
+                    "blocked_in": regions.get("blocked"),
+                    "allowed_in": regions.get("allowed"),
                     "public_views": int(stats.get("viewCount", 0)),
                     "public_likes": int(stats.get("likeCount", 0)),
                     "public_comments": int(stats.get("commentCount", 0)),
