@@ -85,8 +85,8 @@ the plan.
 - Sources whose Shorts get more views get more slots each day (up to 2.5x);
   weaker ones get fewer (down to 0.4x, never zero, so they can recover).
   Sources used in the last 3 days step back so every source gets turns.
-- **Clip length is an experiment.** Each Short uses 12, 18 or 24 second clips
-  (a 60, 90 or 120 second Short). They take turns until one clearly wins;
+- **Clip length is an experiment.** Each Short uses 10 or 14 second clips
+  (a 40 or 56 second Short). They take turns until one clearly wins;
   then it gets 60% of Shorts and the others keep being tested.
 - The caption writer is shown the title words and opening hooks of the best
   and weakest Shorts, and told to lean towards what worked.
@@ -112,7 +112,9 @@ signed in again only gets public view and like counts in its review.
 Clip length is not what decides a claim: Content ID can match a few seconds.
 **Short length decides what a claim costs.** YouTube
 [blocks any Short over one minute worldwide](https://support.google.com/youtube/answer/15424877)
-while it has an active claim.
+while it has an active claim. So the daily Top 5 Shorts use four clips and stay
+under 60 seconds: they are numbered 5 to 2 and the #1 line stays empty. (The
+**Auto** page still makes five-clip Shorts.)
 
 **Royalty-free music.** Put tracks (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.flac`)
 in a `music` folder inside the Shorts Studio folder. The

@@ -63,10 +63,10 @@ GOOD, BAD = "search:kai cenat funny moments", "search:xqc funny moments"
 def channel(n_good=6, n_bad=6, age=5):
     rows = []
     for i in range(n_good):
-        rows.append((f"g{i}", "Kai Cenat", "CRAZIEST", GOOD, 12, 20000 + i * 1000, 0.7, age,
+        rows.append((f"g{i}", "Kai Cenat", "CRAZIEST", GOOD, 10, 20000 + i * 1000, 0.7, age,
                      f"He Did WHAT {i}"))
     for i in range(n_bad):
-        rows.append((f"b{i}", "xQc", "FUNNIEST", BAD, 24, 400 + i * 50, 0.35, age,
+        rows.append((f"b{i}", "xQc", "FUNNIEST", BAD, 14, 400 + i * 50, 0.35, age,
                      f"Nobody Expected THIS {i}"))
     return rows
 
@@ -123,7 +123,7 @@ class AnalysisTests(unittest.TestCase):
     def test_rows_carry_choices_and_results(self):
         row = self.rows(channel(1, 0))[0]
         self.assertEqual((row["creator"], row["kind"], row["clip_seconds"]),
-                         ("Kai Cenat", "CRAZIEST", 12))
+                         ("Kai Cenat", "CRAZIEST", 10))
         self.assertAlmostEqual(row["stay"], 0.7, places=2)
         self.assertEqual(review.first_hook(row), "He Did WHAT 0")  # rank 3 plays first
 
@@ -159,7 +159,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(learned["source_weights"][BAD], review.MIN_WEIGHT)
         self.assertEqual(learned["kinds"], {"best": ["CRAZIEST"], "worst": ["FUNNIEST"]})
         self.assertTrue(learned["hooks"]["best"][0].startswith("He Did WHAT"))
-        self.assertEqual(learned["clip_seconds"]["best"], 12)
+        self.assertEqual(learned["clip_seconds"]["best"], 10)
         guidance = review.caption_guidance(learned)
         self.assertIn("CRAZIEST", guidance)
         self.assertIn("avoid this style", guidance)
@@ -179,7 +179,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertIn("Top 5 Kai Cenat CRAZIEST Moments", text.split("## Weakest")[0])
         self.assertIn("Top 5 xQc FUNNIEST Moments", text.split("## Weakest")[1])
         self.assertIn("More Shorts from: kai cenat funny moments", text)
-        self.assertIn("Clip length: 12s clips", text)
+        self.assertIn("Clip length: 10s clips", text)
         empty = review.write_report([], [], {"applied": False}, warning="Run auth", today=TODAY)
         self.assertIn("nothing can be judged", empty)
         self.assertIn("Run auth", empty)
@@ -187,13 +187,13 @@ class AnalysisTests(unittest.TestCase):
 
 class FeedbackTests(unittest.TestCase):
     def test_clip_lengths_take_turns_then_favour_the_winner(self):
-        self.assertEqual(review.choose_clip_seconds({}, []), 12)
-        self.assertEqual(review.choose_clip_seconds({}, [12, 18]), 24)
-        learned = {"clip_seconds": {"best": 18}}
+        self.assertEqual(review.choose_clip_seconds({}, []), 10)
+        self.assertEqual(review.choose_clip_seconds({}, [10]), 14)
+        learned = {"clip_seconds": {"best": 14}}
         rng = random.Random(1)
         picks = [review.choose_clip_seconds(learned, [], rng) for _ in range(200)]
-        self.assertGreater(picks.count(18), 100)
-        self.assertGreater(picks.count(12) + picks.count(24), 40)
+        self.assertGreater(picks.count(14), 100)
+        self.assertGreater(picks.count(10), 40)
 
     def test_review_due(self):
         self.assertTrue(review.review_due({}))
@@ -269,7 +269,7 @@ class EndToEndTests(unittest.TestCase):
             history = daily.History(folder / "h.json")
             history.videos["old"] = {"status": "uploaded", "youtube_url": "u", "uploaded_at": "2026-01-01T00:00:00"}
             calls = []
-            learned = {"clip_seconds": {"best": 18}, "kinds": {"best": ["CRAZIEST"]}}
+            learned = {"clip_seconds": {"best": 14}, "kinds": {"best": ["CRAZIEST"]}}
 
             def reviewer(h, log):
                 calls.append(h)

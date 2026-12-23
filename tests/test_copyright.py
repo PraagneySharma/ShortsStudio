@@ -14,6 +14,7 @@ from shorts_builder.models import Moment
 from shorts_builder.rendering import fast_render, formats
 from shorts_builder.services import heatmap
 from shorts_builder.workflows import copyright, daily, review
+from shorts_builder.workflows.pipeline import StudioWorkflow
 
 
 def talk(start, end, step=0.5):
@@ -195,6 +196,59 @@ class ClaimTests(unittest.TestCase):
             self.assertEqual(history.videos["src0"]["claim"]["state"], "blocked worldwide")
         self.assertIn("1 of 12 Shorts have a copyright problem", text)
         self.assertIn("over 60 seconds", text)
+
+
+class FourClipTests(unittest.TestCase):
+    """The daily Top 5 Short: four clips ranked 5 to 2, under 60 seconds in all."""
+
+    def prepare(self, clip_seconds, words):
+        info = {"id": "vid", "title": "Kai Cenat stream", "channel": "Kai", "duration": 900,
+                "heatmap": [{"start_time": s, "end_time": s + 5, "value": (s * 7 % 100) / 100}
+                            for s in range(0, 900, 5)]}
+        flow = StudioWorkflow(Path("."))
+
+        def download(info, moments, *a, **k):
+            for m in moments:
+                m.file_offset = max(0.0, m.start - 3)
+        with unittest.mock.patch.object(heatmap, "fetch_info", return_value=info), \
+                unittest.mock.patch.object(heatmap, "fetch_transcript", return_value=(words, "x")), \
+                unittest.mock.patch.object(heatmap, "download_sections", side_effect=download), \
+                unittest.mock.patch.dict("os.environ", {"OPENROUTER_API_KEY": ""}):
+            return flow, flow.auto_prepare("u", clip_seconds=clip_seconds, clips=4)
+
+    def test_ranks_and_length(self):
+        # A pause every 4 seconds or so, so clip ends really do move.
+        words = [w for w in talk(0, 900) if int(w["start"]) % 4]
+        for arm in review.CLIP_ARMS:
+            flow, project = self.prepare(arm, words)
+            self.assertEqual([m.rank for m in project.selected], [2, 3, 4, 5])
+            self.assertTrue(all(m.caption for m in project.selected))
+            self.assertLessEqual(sum(m.duration for m in project.selected), 58.01)
+            self.assertGreater(sum(m.duration for m in project.selected), 30)
+
+    def test_render_caps_length(self):
+        flow, project = self.prepare(14, talk(0, 900))
+        project.selected[0].end += 8
+        with unittest.mock.patch.object(fast_render, "render_short") as render:
+            flow.auto_render(project)
+        self.assertLess(sum(m.duration for m in render.call_args.args[0]), 58.01)
+
+    def test_daily_run_asks_for_four_only_in_top5(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def plan(layout):
+                runner = daily.Runner({**daily.DEFAULT_CONFIG, "format": layout}, learned={},
+                                      history=daily.History(Path(tmp) / "h.json"), workflow=object())
+                return runner.plan({})
+            self.assertEqual(plan("top5")["clips"], 4)
+            self.assertNotIn("clips", plan("speech"))
+
+    def test_review_understands_four_clips(self):
+        row = {"layout": "top5", "title": "t", "captions": ["two", "three", "four", "five"],
+               "clips": [{"rank": r, "seconds": 10} for r in (2, 3, 4, 5)],
+               "retention": [(0.0, 1.0), (1.0, 0.2)]}
+        self.assertEqual(review.first_hook(row), "three")
+        self.assertEqual(review.clip_edges(row), [0.25, 0.5, 0.75, 1.0])
+        self.assertEqual([d[1] for d in review.retention_by_clip([row])], ["#3", "#5", "#2", "#4"])
 
 
 if __name__ == "__main__":

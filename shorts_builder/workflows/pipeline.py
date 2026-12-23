@@ -3,7 +3,7 @@
 The workflow layer coordinates services; it doesn't own widgets or credentials.
 No download or publish occurs implicitly when analyzing or rendering.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -21,6 +21,9 @@ from ..services.publishing import upload_video
 from ..services import heatmap, ai_text
 
 
+MAX_SHORT_SECONDS = 58.0     # YouTube blocks a claimed Short worldwide once it is over 60s
+
+
 @dataclass
 class AutoProject:
     """A video's most-replayed candidates, ready for review and rendering."""
@@ -28,13 +31,14 @@ class AutoProject:
     video_id: str
     video_title: str
     duration: float
-    candidates: list            # Moments by heat, the first five are selected
+    candidates: list            # Moments by heat, the first `clips` are selected
     selected: list = field(default_factory=list)
     title: str = ""
     transcript_source: str | None = None
     model: str | None = None
     channel: str = ""           # YouTube channel name (uploader), "" if unknown
     music_spans: list = field(default_factory=list)  # (start, end) the captions mark as music
+    clips: int = 5              # clips in the Short; with four, the list's #1 stays empty
     music_credit: str = ""      # attribution for the royalty-free track, if it needs one
 
 
@@ -86,11 +90,15 @@ class StudioWorkflow:
 
     # ------------------------------------------------ heatmap Top 5
     def auto_prepare(self, url, progress=None, *, api_key=None, model=None,
-                     candidates=8, whisper_model="base", clip_seconds=None, guidance=""):
+                     candidates=8, whisper_model="base", clip_seconds=None, guidance="",
+                     clips=5):
         """Find the most replayed moments, download only them and write captions.
 
         `clip_seconds` is the target length of each clip (default 24s) and
         `guidance` is what the weekly review learned, passed to the caption writer.
+
+        With `clips=4` the Short stays under MAX_SHORT_SECONDS and its clips are
+        ranked 5 to 2, so the list's #1 is never filled in.
 
         Raises heatmap.NoHeatmapError when YouTube has no replay data, so the
         caller can skip the video.
@@ -103,30 +111,36 @@ class StudioWorkflow:
                 "(usually it is too new or has too few views). Skipped.")
         duration = float(info.get("duration") or buckets[-1][1])
         target = float(clip_seconds or heatmap.TARGET_CLIP_SECONDS)
-        max_len = min(heatmap.MAX_CLIP_SECONDS, max(heatmap.MIN_CLIP_SECONDS + 2, target + 5))
+        min_len = heatmap.MIN_CLIP_SECONDS
+        max_len = min(heatmap.MAX_CLIP_SECONDS, max(min_len + 2, target + 5))
+        if clips < 5:
+            target = min(target, MAX_SHORT_SECONDS / clips)
+            min_len = min(min_len, target - 2)
+            max_len = min(target + 2.5, MAX_SHORT_SECONDS / clips)
         moments = heatmap.pick_moments(buckets, duration, count=candidates, length=target)
-        if len(moments) < 5:
-            raise heatmap.NoHeatmapError("This video is too short for five separate clips. Skipped.")
+        if len(moments) < clips:
+            raise heatmap.NoHeatmapError(f"This video is too short for {clips} separate clips. Skipped.")
         words, source = heatmap.fetch_transcript(info, _stage(progress, 0.05, 0.08))
         for moment in moments:
             moment.words = words
-            heatmap.snap_to_speech(moment, words, duration, max_len=max_len)
+            heatmap.snap_to_speech(moment, words, duration, max_len=max_len, min_len=min_len)
         heatmap.resolve_overlaps(moments)
         folder = self.root / "source_videos" / "sections"
         heatmap.download_sections(info, moments, folder, _stage(progress, 0.08, 0.78))
         moments = self.split_at_scene_cuts(moments, buckets, duration,
                                            _stage(progress, 0.78, 0.8))
         project = AutoProject(url, info.get("id") or "", info.get("title") or "Untitled",
-                              duration, moments, moments[:5], transcript_source=source,
+                              duration, moments, moments[:clips], transcript_source=source, clips=clips,
                               channel=info.get("channel") or info.get("uploader") or "",
                               music_spans=info.get("music_spans") or [])
         if not words:
             project.transcript_source = "Whisper (on this computer)"
             for index, moment in enumerate(project.selected):
                 if progress:
-                    progress(Progress(0.8 + 0.12 * index / 5,
-                                      f"Transcribing clip {index + 1}/5 on this computer"))
-                self.transcribe_moment(moment, duration, whisper_model, max_len=max_len)
+                    progress(Progress(0.8 + 0.12 * index / clips,
+                                      f"Transcribing clip {index + 1}/{clips} on this computer"))
+                self.transcribe_moment(moment, duration, whisper_model, max_len=max_len,
+                                       min_len=min_len)
         self.write_captions(project, _stage(progress, 0.92, 1.0), api_key=api_key, model=model,
                             guidance=guidance)
         return project
@@ -158,7 +172,7 @@ class StudioWorkflow:
         return kept + spare
 
     def transcribe_moment(self, moment, duration, whisper_model="base",
-                          max_len=heatmap.MAX_CLIP_SECONDS):
+                          max_len=heatmap.MAX_CLIP_SECONDS, min_len=heatmap.MIN_CLIP_SECONDS):
         """Local Whisper on just this section, when YouTube had no captions."""
         if moment.words or not moment.file:
             return moment
@@ -168,16 +182,17 @@ class StudioWorkflow:
                          "end": w["end"] + moment.file_offset,
                          "text": w["text"]} for w in data.get("words", [])]
         file_end = moment.file_offset + (moment.end - moment.start) + 2 * heatmap.DOWNLOAD_PADDING
-        heatmap.snap_to_speech(moment, moment.words, min(duration, file_end), max_len=max_len)
+        heatmap.snap_to_speech(moment, moment.words, min(duration, file_end), max_len=max_len,
+                               min_len=min_len)
         moment.start = max(moment.start, moment.file_offset)
         heatmap.keep_in_scene(moment)
         return moment
 
     @staticmethod
     def rank_selected(project):
-        """Rank the chosen five by replay heat: 1 is the most replayed."""
+        """Rank the chosen clips by replay heat: 1 is the most replayed (2 with four clips)."""
         project.selected.sort(key=lambda m: -m.heat)
-        for rank, moment in enumerate(project.selected, start=1):
+        for rank, moment in enumerate(project.selected, start=6 - project.clips):
             moment.rank = rank
         return project.selected
 
@@ -187,7 +202,9 @@ class StudioWorkflow:
             self.transcribe_moment(moment, project.duration)
         heatmap.resolve_overlaps(project.selected)
         title, captions, used = ai_text.write_hooks(
-            project.video_title, project.selected, channel=project.channel,
+            # The writer always counts from 1, whatever number the Short shows.
+            project.video_title, [replace(m, rank=i) for i, m in enumerate(project.selected, 1)],
+            channel=project.channel,
             key=api_key, model=model, progress=progress, guidance=guidance)
         project.title, project.model = title, used
         for moment, caption in zip(project.selected, captions):
@@ -198,14 +215,17 @@ class StudioWorkflow:
         return project
 
     def auto_render(self, project, progress=None, output_folder=None):
-        if len(project.selected) != 5:
-            raise ValueError("Choose exactly five clips.")
+        if len(project.selected) != project.clips:
+            raise ValueError(f"Choose exactly {project.clips} clips.")
         if not project.title.strip() or not all(m.caption.strip() for m in project.selected):
             raise ValueError("Every clip needs a caption, and the Short needs a title.")
         self.rank_selected(project)
         for moment in project.selected:
             self.transcribe_moment(moment, project.duration)
         heatmap.resolve_overlaps(project.selected)
+        if project.clips < 5:
+            for moment in project.selected:
+                moment.end = min(moment.end, moment.start + MAX_SHORT_SECONDS / project.clips)
         from ..rendering.fast_render import render_short
         folder = output_folder or (self.root / "studio_output" /
                                    f"top5_{project.video_id}_{datetime.now():%Y%m%d_%H%M%S}")

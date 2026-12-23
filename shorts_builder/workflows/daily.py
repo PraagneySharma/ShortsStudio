@@ -401,7 +401,10 @@ class Runner:
         """What this Short tries: clip length (an experiment) and caption guidance."""
         clip = review.choose_clip_seconds(self.learned, self.history.recent("clip_seconds", 14),
                                           self.rng, review.clip_arms(self.format))
-        return {"clip_seconds": clip, "guidance": review.caption_guidance(self.learned)}
+        plan = {"clip_seconds": clip, "guidance": review.caption_guidance(self.learned)}
+        if self.format == "top5":
+            plan["clips"] = review.TOP5_CLIPS
+        return plan
 
     def _client_file(self):
         configured = self.config.get("client_secret_file")
